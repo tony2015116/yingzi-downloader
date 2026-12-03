@@ -19,6 +19,7 @@
 
 其他功能：
 
+- **保存方式**：「按功能 + 年 / 月分文件夹」（默认）、「只按功能分文件夹」，或「直接保存到所选文件夹」——临时下载几个文件时选最后一种，不建任何子文件夹。子文件夹只在真正保存文件时才创建，不会一开始就把所有功能的文件夹都建出来。
 - **记住登录状态**：登录一次后，下次启动通常免登录。
 - **后台运行**：不显示浏览器窗口。
 - **定时下载**：保存下载计划，用 Windows 计划任务每天或每周自动运行。
@@ -28,9 +29,13 @@
 
 ## 下载使用
 
-1. 到 [Releases](https://github.com/tony2015116/yingzi-downloader/releases/latest) 下载 `yingzi-downloader-windows.zip`，解压到一个固定的文件夹。
-2. 双击 `影子科技数据下载器.exe`。电脑上需要装有 Chrome 或 Edge 浏览器。
-3. 填入账号密码。也可以把 `.env.example` 改名为 `.env`，填入账号密码，启动时会自动读取。
+1. 到 [Releases](https://github.com/tony2015116/yingzi-downloader/releases/latest) 下载 `yingzi-downloader.exe`（直接就是程序，不用解压），放到一个固定的文件夹。文件名可以改成中文，不影响使用。
+2. 双击运行。电脑上需要装有 Chrome 或 Edge 浏览器。
+3. 填入账号密码。也可以在 exe 旁边新建一个 `.env` 文本文件，写入下面两行，启动时会自动读取：
+   ```
+   YINGZI_USERNAME=你的账号
+   YINGZI_PASSWORD=你的密码
+   ```
 4. **第一次运行**：先不要勾选「后台运行」，登录一次（有验证码时在浏览器里手动完成），并勾选「记住登录状态」。之后就可以后台运行和定时下载。
 
 程序会在自己所在的文件夹里生成这些文件，不要把程序放在会被清理的临时目录：
@@ -74,9 +79,9 @@ build.bat                  :: 打包成 dist\影子科技数据下载器.exe
 
 ### 发布新版本
 
-把 `VERSION` 文件里的版本号改大（如 `1.0.1`），连同代码一起推送到 main。GitHub Actions 会在 Windows 上自动打包，并以 `v1.0.1` 发布到 Releases。
+把 `VERSION` 文件里的版本号改大（如 `1.0.1`），连同代码一起推送到 main。GitHub Actions 会在 Windows 上自动打包，并以 `v1.0.1` 把 `yingzi-downloader.exe` 直接发布到 Releases（不再是 zip）。
 
-- 版本号没改时，推送到 main 只打包、不发布；exe 在 Actions 运行结果的 Artifacts 里下载，可用来先试一试。
+- 版本号没改时，推送到 main 只打包、不发布；exe 在 Actions 运行结果的 Artifacts 里下载（下载到的也是 exe 本身），可用来先试一试。
 - 也可以推送 `v` 开头的标签来发布，例如 `git tag v1.0.1 && git push origin v1.0.1`。
 
 ## 代码结构

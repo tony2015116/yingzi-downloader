@@ -68,6 +68,13 @@ G_ANY = "（不限：不选测定猪场）"
 DEFAULT_TRANSFER_FARMS = ["金沙一场", "信宜场"]
 MONTHS = [f"{m}月" for m in range(1, 13)]
 APP_DIR_NAME = "影子科技数据下载"
+# 保存方式：键 → (下拉里显示的文字, 示例路径)
+FOLDER_MODES = {
+    "full": ("按功能 + 年 / 月分文件夹", "例：所选文件夹\\母猪综合查询\\配种\\2026年\\06月\\…"),
+    "kind": ("只按功能分文件夹", "例：所选文件夹\\母猪综合查询\\配种\\…"),
+    "flat": ("直接保存到所选文件夹", "不建子文件夹，适合临时下载几个文件"),
+}
+FOLDER_LABELS = {v[0]: k for k, v in FOLDER_MODES.items()}
 
 
 def default_root():
@@ -326,13 +333,14 @@ class App:
             self.lists[st] = list(saved.get(st) or sw.CONFIG["FARMS"])
 
         root.title(APP_TITLE)
+        root.withdraw()                     # 先隐藏：界面搭好、尺寸算好再一次性显示，避免启动时闪烁 / 跳动
         self._init_style()
         self._build_ui()
         self._prefill_credentials()
         self._init_collapse()
         self._fit_window()
         self._bind_zoom()
-        self.root.after(200, self._restore_sash)
+        self._show_window()
         if rotated:
             self._append_log("日志文件超过 5 MB，旧日志已改名为「影子科技下载器.log.1」")
         if cleaned:
@@ -344,6 +352,27 @@ class App:
 
     def px(self, n):
         return int(n * self.scale)
+
+    def _show_window(self):
+        """显示窗口。分隔条位置要在窗口显示后才能算，所以先以全透明显示、摆好后再变为不透明，用户看不到中间过程。"""
+        transparent = False
+        try:
+            self.root.attributes("-alpha", 0.0)
+            transparent = True
+        except tk.TclError:
+            pass
+        self.root.deiconify()
+        try:
+            self.root.update_idletasks()
+            self.root.update()
+        except tk.TclError:
+            pass
+        self._restore_sash()
+        if transparent:
+            try:
+                self.root.attributes("-alpha", 1.0)
+            except tk.TclError:
+                pass
 
     # ================================================================ 样式 / 布局
     def _init_style(self):
@@ -390,6 +419,8 @@ class App:
         style.configure("Stat.TLabel", foreground=C["muted"], font=F(9))
         style.configure("StatStrong.TLabel", foreground=C["accent_text"], font=F(9, "bold"))
         style.configure("Title.TLabel", font=F(12, "bold"), foreground=C["text"])
+        style.configure("PageTitle.TLabel", background=C["page"], foreground=C["text"], font=F(12, "bold"))
+        style.configure("PageHint.TLabel", background=C["page"], foreground=C["accent_text"], font=F(9))
 
         # 按钮
         style.configure("TButton", background=C["card"], foreground=C["label"], bordercolor=C["line"],
@@ -507,7 +538,6 @@ class App:
         if collapse_key:
             arrow = ttk.Label(head, text="▾", style="Hint.TLabel", width=2, cursor="hand2")
             arrow.pack(side="left")
-        tk.Frame(head, bg=C["accent"], width=3, height=14).pack(side="left", padx=(0, 8))
         t = ttk.Label(head, text=title, style="CardTitle.TLabel", cursor="hand2" if collapse_key else "")
         t.pack(side="left")
         sub = None
@@ -548,13 +578,13 @@ class App:
         have_cred = bool(self.user_var.get().strip() and self.pwd_var.get().strip())
         self._card_apply["settings"](saved.get("settings", have_cred))
         self._card_apply["add"](saved.get("add", False))
-        for v in (self.user_var, self.dir_var, self.headless_var, self.keep_login_var, self.date_dirs_var):
+        for v in (self.user_var, self.dir_var, self.headless_var, self.keep_login_var, self.folder_mode_var):
             v.trace_add("write", lambda *a: self._update_settings_summary())
         self._update_settings_summary()
 
     def _update_settings_summary(self):
-        flags = [n for n, v in (("后台运行", self.headless_var), ("记住登录", self.keep_login_var),
-                                ("按年/月分文件夹", self.date_dirs_var)) if v.get()]
+        flags = [n for n, v in (("后台运行", self.headless_var), ("记住登录", self.keep_login_var)) if v.get()]
+        flags.append(FOLDER_MODES[self._folder_mode()][0])
         self.settings_summary.set(f"账号 {self.user_var.get().strip() or '（未填）'}  ·  保存到 "
                                   f"{self.dir_var.get().strip() or default_root()}"
                                   + ("  ·  " + "、".join(flags) if flags else "") + "　（点击展开）")
@@ -611,43 +641,23 @@ class App:
             self.zoom_var.set(f"{round(self.zoom * 100)}%")
 
     def _build_header(self):
-        bar = tk.Frame(self.root, bg=C["header"])
-        bar.grid(row=0, column=0, sticky="ew")
-        inner = tk.Frame(bar, bg=C["header"])
-        inner.pack(fill="x", padx=18, pady=12)
-        logo = tk.Canvas(inner, width=36, height=36, bg=C["header"], highlightthickness=0)
-        logo.create_oval(2, 2, 34, 34, fill=C["accent"], outline="#2A9D90", width=2)
-        logo.create_text(18, 18, text="猪", fill="#FFFFFF", font=(self.family, 13, "bold"))
-        logo.pack(side="left", padx=(0, 12))
-        txt = tk.Frame(inner, bg=C["header"])
-        txt.pack(side="left")
-        tk.Label(txt, text="养殖数据批量下载", bg=C["header"], fg="#FFFFFF",
-                 font=self.F(14, "bold")).pack(anchor="w")
-        tk.Label(txt, text="母猪综合查询 · 猪只转移 · 母猪档案 · 遗传性状 · 育种值 · 系谱　｜　一次登录，自动导出、整理、汇总",
-                 bg=C["header"], fg=C["header_sub"], font=self.F(9)).pack(anchor="w")
+        """顶部一行：标题 + 定时下载提示 + 缩放。用浅色、普通控件，不再用深色横幅和自绘图标。"""
+        inner = ttk.Frame(self.root, style="Page.TFrame", padding=(16, 10, 16, 0))
+        inner.grid(row=0, column=0, sticky="ew")
+        ttk.Label(inner, text=APP_TITLE, style="PageTitle.TLabel").pack(side="left")
         self.sched_var = tk.StringVar()
-        self.sched_chip = tk.Label(inner, textvariable=self.sched_var, bg=C["chip"], fg="#E6F4F1",
-                                   font=self.F(9), padx=12, pady=5, cursor="hand2")
+        self.sched_chip = ttk.Label(inner, textvariable=self.sched_var, style="PageHint.TLabel", cursor="hand2")
         self.sched_chip.bind("<Button-1>", lambda e: self._edit_schedule())
-        # 右上角：缩放和最适窗口（放在标题栏，给底部状态栏文字留出空间）
-        zm = tk.Frame(inner, bg=C["header"])
+        # 右上角：缩放和最适窗口
+        zm = ttk.Frame(inner, style="Page.TFrame")
         zm.pack(side="right", padx=(12, 0))
-
-        def hbtn(text, cmd, padx=8):
-            b = tk.Label(zm, text=text, bg=C["chip"], fg="#E6F4F1", font=self.F(9), padx=padx, pady=4,
-                         cursor="hand2")
-            b.bind("<Button-1>", lambda e: cmd())
-            b.bind("<Enter>", lambda e: b.configure(bg=C["accent"]))
-            b.bind("<Leave>", lambda e: b.configure(bg=C["chip"]))
-            return b
-        hbtn("－", lambda: self._zoom_step(-1)).pack(side="left")
+        ttk.Button(zm, text="－", style="Zoom.TButton", command=lambda: self._zoom_step(-1)).pack(side="left")
         self.zoom_var = tk.StringVar()
-        zl = tk.Label(zm, textvariable=self.zoom_var, bg=C["header"], fg="#E6F4F1", font=self.F(9), width=5,
-                      cursor="hand2")
+        zl = ttk.Label(zm, textvariable=self.zoom_var, style="Page.TLabel", width=5, anchor="center", cursor="hand2")
         zl.pack(side="left")
         zl.bind("<Button-1>", lambda e: self._set_zoom(1.0))
-        hbtn("＋", lambda: self._zoom_step(1)).pack(side="left")
-        hbtn("⤢ 最适窗口", self._best_fit, padx=10).pack(side="left", padx=(8, 0))
+        ttk.Button(zm, text="＋", style="Zoom.TButton", command=lambda: self._zoom_step(1)).pack(side="left")
+        ttk.Button(zm, text="最适窗口", style="Page.TButton", command=self._best_fit).pack(side="left", padx=(8, 0))
 
     def _build_ui(self):
         self.root.rowconfigure(1, weight=1)
@@ -696,7 +706,10 @@ class App:
         self.dir_var = tk.StringVar(value=self.settings.get("download_dir") or default_root())
         self.headless_var = tk.BooleanVar(value=bool(self.settings.get("headless", False)))
         self.keep_login_var = tk.BooleanVar(value=bool(self.settings.get("keep_login", True)))
-        self.date_dirs_var = tk.BooleanVar(value=bool(self.settings.get("date_folders", True)))
+        mode = self.settings.get("folder_mode")
+        if mode not in FOLDER_MODES:                       # 旧版设置只有「按年 / 月分文件夹」开关
+            mode = "full" if self.settings.get("date_folders", True) else "kind"
+        self.folder_mode_var = tk.StringVar(value=FOLDER_MODES[mode][0])
 
         ttk.Label(f, text="账号").grid(row=0, column=0, sticky="w", padx=(0, 10), pady=4)
         e_user = ttk.Entry(f, textvariable=self.user_var)
@@ -743,9 +756,16 @@ class App:
         c_hl.pack(side="left")
         c_kl = ttk.Checkbutton(opts, text="记住登录状态", variable=self.keep_login_var)
         c_kl.pack(side="left", padx=(22, 0))
-        c_dd = ttk.Checkbutton(opts, text="按年 / 月自动分文件夹", variable=self.date_dirs_var)
-        c_dd.pack(side="left", padx=(22, 0))
-        ttk.Label(opts, text="例：母猪综合查询\\配种\\2026年\\06月\\…", style="Hint.TLabel").pack(side="left", padx=(8, 0))
+        ttk.Label(opts, text="保存方式").pack(side="left", padx=(22, 6))
+        c_dd = ttk.Combobox(opts, textvariable=self.folder_mode_var, state="readonly", width=20,
+                            values=[v[0] for v in FOLDER_MODES.values()])
+        c_dd.pack(side="left")
+        c_dd.bind("<<ComboboxSelected>>", lambda e: (c_dd.selection_clear(), self._save_settings()))
+        self.folder_hint = ttk.Label(opts, text="", style="Hint.TLabel")
+        self.folder_hint.pack(side="left", padx=(8, 0))
+        self.folder_mode_var.trace_add("write", lambda *a: self.folder_hint.configure(
+            text=FOLDER_MODES[self._folder_mode()][1]))
+        self.folder_hint.configure(text=FOLDER_MODES[self._folder_mode()][1])
         self.lock_widgets += [e_user, self.pwd_entry, e_dir, b_dir, b_def, c_hl, c_kl, c_dd]
 
     # ---------------------------------------------------------------- 母猪综合查询
@@ -970,9 +990,8 @@ class App:
             return False
         info = None
         if not force:
-            rp.CONFIG["DOWNLOAD_DIR"] = os.path.join(os.path.abspath(self.dir_var.get().strip() or default_root()),
-                                                     rp.TITLE)
-            rp.CONFIG["DATE_FOLDERS"] = bool(self.date_dirs_var.get())
+            rp.CONFIG["DOWNLOAD_DIR"] = self._kind_dir(self.dir_var.get().strip() or default_root(), "report")
+            self._apply_folder_config()
             info = rp.skip_info(rp.make_group(fld, a.isoformat(), b.isoformat(), org))
         if info:
             path, n = info
@@ -1179,9 +1198,8 @@ class App:
             return False
         info = None
         if not force:
-            tr.CONFIG["DOWNLOAD_DIR"] = os.path.join(os.path.abspath(self.dir_var.get().strip() or default_root()),
-                                                     tr.TITLE)
-            core.CONFIG["DATE_FOLDERS"] = bool(self.date_dirs_var.get())
+            tr.CONFIG["DOWNLOAD_DIR"] = self._kind_dir(self.dir_var.get().strip() or default_root(), "transfer")
+            self._apply_folder_config()
             info = tr.skip_info(tr.make_group(fm, a.isoformat(), b.isoformat()))
         if info:
             path, n = info
@@ -2095,6 +2113,25 @@ class App:
         except Exception:
             pass
 
+    # ---------------------------------------------------------------- 保存方式
+    def _folder_mode(self):
+        return FOLDER_LABELS.get(self.folder_mode_var.get(), "full")
+
+    def _kind_dir(self, root, kind):
+        """某个功能的保存目录：「直接保存到所选文件夹」时就是所选文件夹本身，否则是 所选文件夹\\功能名。"""
+        root = os.path.abspath(root)
+        return root if self._folder_mode() == "flat" else os.path.join(root, KINDS[kind][0])
+
+    def _apply_folder_config(self):
+        mode = self._folder_mode()
+        core.CONFIG["FLAT"] = mode == "flat"
+        core.CONFIG["DATE_FOLDERS"] = mode == "full"
+        for _, mod in KINDS.values():       # 各功能的 CONFIG 是叠在 core.CONFIG 上的，去掉以前写在上层的旧值
+            maps = getattr(mod.CONFIG, "maps", None)
+            if maps and maps[0] is not core.CONFIG:
+                maps[0].pop("DATE_FOLDERS", None)
+                maps[0].pop("FLAT", None)
+
     def _save_settings(self):
         ym = self._ym()
         try:
@@ -2107,7 +2144,8 @@ class App:
             "report_refresh_months": self._apply_refresh_months() if hasattr(self, "r_recent") else 1,
             "headless": bool(self.headless_var.get()),
             "keep_login": bool(self.keep_login_var.get()),
-            "date_folders": bool(self.date_dirs_var.get()),
+            "folder_mode": self._folder_mode(),
+            "date_folders": self._folder_mode() == "full",
             "sash_ratio": self._sash_ratio(),
             "zoom": self.zoom,
             "collapsed": dict(self.collapsed),
@@ -2453,12 +2491,6 @@ class App:
                 if not self._browse_dir():
                     return False
                 root_dir = os.path.abspath(self.dir_var.get().strip())
-        try:
-            for kind in KIND_ORDER:
-                os.makedirs(os.path.join(root_dir, KINDS[kind][0]), exist_ok=True)
-        except OSError as e:
-            warn(f"无法创建下载目录：{e}")
-            return False
         self.auto_run = auto
         self.dir_var.set(root_dir)
         self._save_settings()
@@ -2471,10 +2503,11 @@ class App:
             items = [t for t in run if t["kind"] == kind]
             segments.append((kind, [self._payload(t) for t in items], offset))
             offset += len(items)
-            KINDS[kind][1].CONFIG["DOWNLOAD_DIR"] = os.path.join(root_dir, KINDS[kind][0])
+            # 只给本次要运行的功能指定目录；文件夹等真正保存文件时才创建，不再预先建好所有功能的文件夹
+            KINDS[kind][1].CONFIG["DOWNLOAD_DIR"] = self._kind_dir(root_dir, kind)
 
         core.CONFIG["KEEP_LOGIN"] = bool(self.keep_login_var.get())
-        core.CONFIG["DATE_FOLDERS"] = bool(self.date_dirs_var.get())
+        self._apply_folder_config()
         core.HEADLESS = bool(self.headless_var.get())
         core.STOP_EVENT = threading.Event()
         core.PROGRESS_HOOK = lambda n, total, unit="条": self.msg_q.put(("progress", n, total, unit))
