@@ -30,7 +30,8 @@
 ## 下载使用
 
 1. 到 [Releases](https://github.com/tony2015116/yingzi-downloader/releases/latest) 下载 `yingzi-downloader.exe`（直接就是程序，不用解压），放到一个固定的文件夹。文件名可以改成中文，不影响使用。
-2. 双击运行。电脑上需要装有 Chrome 或 Edge 浏览器。
+   如果浏览器拦截 exe 下载，改下同一页面的 `yingzi-downloader-windows.zip`（里面就是这个 exe）。
+2. 双击运行。电脑上需要装有 Chrome 或 Edge 浏览器。第一次运行如果出现蓝色的「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
 3. 填入账号密码。也可以在 exe 旁边新建一个 `.env` 文本文件，写入下面两行，启动时会自动读取：
    ```
    YINGZI_USERNAME=你的账号
@@ -46,6 +47,15 @@
 | `debug` | 出错截图和页面源码 |
 | `影子科技下载器设置.json` | 界面上的设置、任务列表、定时计划 |
 | `影子科技下载器.log` | 运行日志 |
+
+### 下载或运行时提示「不安全 / 病毒」
+
+本程序没有购买代码签名证书，新版本刚发布时下载的人少，浏览器和 Windows 会把它当作「不常见的程序」拦一下，这不代表文件有问题（代码全部公开在本仓库，由 GitHub Actions 自动打包）。
+
+- **Edge**：下载栏里点「…」→「保留」→「显示更多」→「仍然保留」。
+- **Chrome**：下载记录里点「保留」/「仍然下载」。
+- **Windows Defender 直接删除了文件**：在「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」里找到它，选「允许」；或把程序所在文件夹加入「排除项」。也可以到 [Microsoft 误报提交页面](https://www.microsoft.com/en-us/wdsi/filesubmission) 提交 exe，审核通过后其他电脑就不再误报。
+- 实在下载不了 exe，就下 zip 版。
 
 `.env`、`browser_profile` 里有账号信息，发给别人时请删掉。
 

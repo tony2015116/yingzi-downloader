@@ -48,6 +48,14 @@ jobs:
       - name: 安装依赖
         run: python -m pip install -U pip -r requirements.txt
 
+      # 自己编译 PyInstaller 的启动器（bootloader）。
+      # 官方预编译的启动器所有人共用，也被大量恶意软件用过，杀毒软件和浏览器常把它当病毒；
+      # 自己编译出来的与众不同，误报明显减少。runner 自带 VS 编译器。
+      - name: 编译 PyInstaller 启动器
+        env:
+          PYINSTALLER_COMPILE_BOOTLOADER: "1"
+        run: python -m pip install --force-reinstall --no-deps --no-binary pyinstaller "pyinstaller>=6.0"
+
       - name: 打包
         run: python build.py --no-install
 
@@ -57,7 +65,10 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item "dist/影子科技数据下载器.exe" "yingzi-downloader.exe"
-          Get-Item yingzi-downloader.exe
+          # 备用：zip 版。浏览器拦截 exe 下载时可以改下 zip（浏览器一般不拦 zip）
+          Compress-Archive -Path yingzi-downloader.exe -DestinationPath yingzi-downloader-windows.zip
+          Get-Item yingzi-downloader.exe, yingzi-downloader-windows.zip
+          Get-FileHash yingzi-downloader.exe -Algorithm SHA256
 
       # upload-artifact v7 + archive: false：Actions 页面里下载到的也是 exe 本身，不是 zip
       - uses: actions/upload-artifact@v7
@@ -72,5 +83,7 @@ jobs:
           tag_name: ${{ steps.ver.outputs.tag }}
           target_commitish: ${{ github.sha }}
           name: ${{ steps.ver.outputs.tag }}
-          files: yingzi-downloader.exe
+          files: |
+            yingzi-downloader.exe
+            yingzi-downloader-windows.zip
           generate_release_notes: true

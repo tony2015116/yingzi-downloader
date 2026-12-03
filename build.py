@@ -15,6 +15,7 @@
 """
 
 import os
+import re
 import sys
 import shutil
 import subprocess
@@ -30,6 +31,42 @@ YINGZI_PASSWORD=你的密码
 # 可选：新电脑第一次打开时的默认保存目录（之后在界面里改的会被记住）
 # YINGZI_DOWNLOAD_DIR=D:\\影子科技数据下载
 """
+
+
+VERSION_TEMPLATE = """# UTF-8
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers={t}, prodvers={t}, mask=0x3f, flags=0x0, OS=0x40004,
+                    fileType=0x1, subtype=0x0, date=(0, 0)),
+  kids=[
+    StringFileInfo([StringTable('080404b0', [
+      StringStruct('CompanyName', 'tony2015116'),
+      StringStruct('FileDescription', '{name}'),
+      StringStruct('FileVersion', '{v}'),
+      StringStruct('InternalName', 'yingzi-downloader'),
+      StringStruct('LegalCopyright', 'tony2015116'),
+      StringStruct('OriginalFilename', 'yingzi-downloader.exe'),
+      StringStruct('ProductName', '{name}'),
+      StringStruct('ProductVersion', '{v}')])]),
+    VarFileInfo([VarStruct('Translation', [2052, 1200])])
+  ]
+)
+"""
+
+
+def write_version_file():
+    """给 exe 写入版本信息（文件属性 → 详细信息里能看到）。没有版本信息的 exe 更容易被杀毒软件当成可疑程序。"""
+    try:
+        with open(os.path.join(HERE, "VERSION"), encoding="utf-8") as f:
+            v = f.read().strip()
+    except OSError:
+        v = "0.0.0"
+    nums = [int(x) for x in re.findall(r"\d+", v)][:4]
+    nums += [0] * (4 - len(nums))
+    path = os.path.join(HERE, "build", "version_info.txt")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(VERSION_TEMPLATE.format(t=tuple(nums), v=v, name=NAME))
+    return path
 
 
 def run(cmd):
@@ -55,11 +92,14 @@ def main():
 
     for d in ("build", "dist"):
         shutil.rmtree(os.path.join(HERE, d, NAME), ignore_errors=True)
+    version_file = write_version_file()
 
     cmd = [sys.executable, "-m", "PyInstaller", ENTRY,
            "--name", NAME, "--noconfirm", "--clean",
            "--onedir" if onedir else "--onefile",
            "--paths", HERE,
+           "--version-file", version_file,
+           "--noupx",                       # UPX 压缩过的 exe 更容易被误报
            # selenium 4 自带 selenium-manager（自动匹配 chromedriver），必须连同数据文件一起打包
            "--collect-all", "selenium",
            "--collect-submodules", "webdriver_manager",
