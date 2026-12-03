@@ -51,17 +51,19 @@ jobs:
       - name: 打包
         run: python build.py --no-install
 
-      - name: 压缩
+      # 直接发布 exe，不再压缩成 zip。
+      # 文件名用英文：GitHub 会把附件名里的中文替换掉；下载后改不改名都能正常运行。
+      - name: 准备 exe
         shell: pwsh
         run: |
-          Copy-Item README.md dist/
-          Compress-Archive -Path dist/* -DestinationPath yingzi-downloader-windows.zip
-          Get-ChildItem dist, yingzi-downloader-windows.zip
+          Copy-Item "dist/影子科技数据下载器.exe" "yingzi-downloader.exe"
+          Get-Item yingzi-downloader.exe
 
-      - uses: actions/upload-artifact@v4
+      # upload-artifact v7 + archive: false：Actions 页面里下载到的也是 exe 本身，不是 zip
+      - uses: actions/upload-artifact@v7
         with:
-          name: yingzi-downloader-windows
-          path: yingzi-downloader-windows.zip
+          path: yingzi-downloader.exe
+          archive: false
 
       - name: 发布到 Releases
         if: steps.ver.outputs.publish == 'true'
@@ -70,5 +72,5 @@ jobs:
           tag_name: ${{ steps.ver.outputs.tag }}
           target_commitish: ${{ github.sha }}
           name: ${{ steps.ver.outputs.tag }}
-          files: yingzi-downloader-windows.zip
+          files: yingzi-downloader.exe
           generate_release_notes: true

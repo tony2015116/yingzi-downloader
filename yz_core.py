@@ -67,6 +67,7 @@ CONFIG = {
     "LOGIN_ATTEMPTS": 3,
     "CAPTCHA_WAIT": 180,
     "DATE_FOLDERS": True,              # 按日期范围自动放进「2026年 / 06月」子文件夹
+    "FLAT": False,                     # True = 直接保存到所选文件夹，不建「功能 / 日期字段 / 年 / 月」子文件夹
 }
 
 
@@ -1356,7 +1357,7 @@ def period_folder(base, start=None, end=None):
        同一年跨月（季度、全年……）  → base/2026年
        跨年                        → base/2025-2026年
        关闭 DATE_FOLDERS 或没有日期时返回 base。"""
-    if not CONFIG.get("DATE_FOLDERS", True):
+    if CONFIG.get("FLAT") or not CONFIG.get("DATE_FOLDERS", True):
         return base
     try:
         a, b = _to_date(start), _to_date(end if end is not None else start)

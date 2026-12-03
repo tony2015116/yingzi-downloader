@@ -1145,7 +1145,7 @@ def report_folder(group):
        母猪综合查询 › 配种 › …                  —— 不足一个月（今天、近 7 天、本月至今……）或跨多个月没拆开
        关闭「按年 / 月自动分文件夹」时，都直接放在 配种 / 分娩 / 断奶 文件夹下。"""
     fld = _date_filter(group)
-    if fld is None:
+    if fld is None or CONFIG.get("FLAT"):
         return CONFIG["DOWNLOAD_DIR"]
     field, a, b = fld
     base = os.path.join(CONFIG["DOWNLOAD_DIR"], field_folder_name(field))
@@ -1204,9 +1204,10 @@ def skip_info(group, today=None):
 
 def cleanup_partials(group):
     """整月下载完成后，删掉配种 / 分娩 / 断奶文件夹下被整月文件完全覆盖的零散文件（本月至今、近 7 天等的旧快照）。
-    跨月的零散文件，要它涉及的每个月都已有整月文件才删。返回删除的个数。"""
+    跨月的零散文件，要它涉及的每个月都已有整月文件才删。返回删除的个数。
+    「直接保存到所选文件夹」时不清理（那是用户自己的文件夹，不动里面的文件）。"""
     fld = _date_filter(group)
-    if fld is None:
+    if fld is None or CONFIG.get("FLAT"):
         return 0
     field = fld[0]
     org = group.get("org", "")
