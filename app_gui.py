@@ -41,7 +41,6 @@ import subprocess
 
 import yz_core as core
 import schedule_plan as sp
-import ui_icons
 import task_report as rp
 import task_transfer as tr
 import task_sowfile as sw
@@ -116,13 +115,14 @@ STATE_COLOR = {"wait": "#6B7280", "start": "#2563EB", "ok": "#15803D", "empty": 
 
 # 配色
 C = {
-    "page": "#F2F4F8", "card": "#FFFFFF", "border": "#E3E8EF", "line": "#D5DCE6",
-    "text": "#1F2937", "label": "#374151", "muted": "#7B8494", "faint": "#B6BECA",
-    "accent": "#0F766E", "accent_hover": "#0B5F59", "accent_soft": "#E3F3F0", "accent_text": "#0F766E",
-    "header": "#0E3B38", "header_sub": "#9CCFC6", "chip": "#1C5A54",
-    "danger": "#DC2626", "danger_soft": "#FDECEC",
-    "stripe": "#F8FAFC", "select": "#D5EFEA", "head": "#F6F8FB",
-    "log_bg": "#151B23", "log_fg": "#C9D1D9", "log_time": "#6E7681",
+    # 系统原生外观：底色在 _init_style 里按主题取；这里只有文字和少量提示色（与 tidyppt-station 一致）
+    "page": "#F0F0F0", "card": "#F0F0F0", "head": "#F0F0F0", "field": "#FFFFFF",
+    "border": "#C8C8C8", "line": "#ABADB3",
+    "text": "#000000", "label": "#000000", "muted": "#666666", "faint": "#A0A0A0",
+    "accent": "#005FB8", "accent_hover": "#004A93", "accent_soft": "#E5F1FB", "accent_text": "#005FB8",
+    "danger": "#C42B1C", "danger_soft": "#FDECEC",
+    "stripe": "#F7F7F7", "select": "#CCE8FF",
+    "log_bg": "#FFFFFF", "log_fg": "#1F1F1F", "log_time": "#888888",
 }
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -241,61 +241,19 @@ def _result_info(info):
     return str(info or ""), "", None
 
 
-class TabBar(ttk.Frame):
-    """扁平的下划线标签栏（替代 ttk.Notebook 的方框标签）。
-    用法和 Notebook 一样：页面以本控件为父控件创建，再 add(page, text=...)；select(i) / index_current()。
-    所有页面叠放在同一格里、只把选中的提到最上面，所以切换时高度不变、下面的内容不会跳动。"""
+class TabBar(ttk.Notebook):
+    """系统原生的标签页（与 tidyppt-station 一致）。保留 index_current()，界面代码不用改。"""
 
-    def __init__(self, parent, fonts, on_change=None):
+    def __init__(self, parent, fonts=None, on_change=None):
         super().__init__(parent)
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(2, weight=1)
-        self._head = tk.Frame(self, bg=C["card"])
-        self._head.grid(row=0, column=0, sticky="ew")
-        tk.Frame(self, bg=C["border"], height=1).grid(row=1, column=0, sticky="ew")
-        self._fonts, self._on_change = fonts, on_change
-        self._tabs, self._pages, self._cur = [], [], None
-
-    def add(self, page, text):
-        i = len(self._pages)
-        box = tk.Frame(self._head, bg=C["card"], cursor="hand2")
-        box.pack(side="left", padx=(0, 6))
-        lab = tk.Label(box, text=text, bg=C["card"], fg=C["muted"], font=self._fonts[0], padx=16, pady=7,
-                       cursor="hand2")
-        lab.pack()
-        bar = tk.Frame(box, bg=C["card"], height=3)
-        bar.pack(fill="x", padx=10)
-        for w in (box, lab, bar):
-            w.bind("<Button-1>", lambda e, i=i: self.select(i))
-            w.bind("<Enter>", lambda e, i=i: self._hover(i, True))
-            w.bind("<Leave>", lambda e, i=i: self._hover(i, False))
-        self._tabs.append((lab, bar))
-        self._pages.append(page)
-        page.grid(row=2, column=0, sticky="nsew")
-        if self._cur is None:
-            self.select(0)
-        else:
-            self._pages[self._cur].tkraise()
-
-    def _hover(self, i, on):
-        if i != self._cur:
-            self._tabs[i][0].configure(fg=C["accent_text"] if on else C["muted"])
-
-    def select(self, i):
-        i = int(i)
-        if not 0 <= i < len(self._pages):
-            return
-        self._cur = i
-        for k, (lab, bar) in enumerate(self._tabs):
-            sel = k == i
-            lab.configure(fg=C["accent_text"] if sel else C["muted"], font=self._fonts[1 if sel else 0])
-            bar.configure(bg=C["accent"] if sel else C["card"])
-        self._pages[i].tkraise()
-        if self._on_change:
-            self._on_change(i)
+        if on_change:
+            self.bind("<<NotebookTabChanged>>", lambda e: on_change(self.index_current()))
 
     def index_current(self):
-        return self._cur or 0
+        try:
+            return self.index("current")
+        except tk.TclError:
+            return 0
 
 
 class App:
@@ -478,18 +436,29 @@ class App:
 
     # ================================================================ 样式 / 布局
     def _init_style(self):
+        """系统原生外观（与 tidyppt-station 一致）：Windows 用系统主题，其他系统用 clam；
+        只加几个文字样式，不自定义配色。"""
         style = ttk.Style()
-        style.theme_use("clam")                     # clam 可完全自定义颜色，Windows / 其他系统外观一致
+        names = style.theme_names()
+        if sys.platform.startswith("win") and "vista" in names:
+            style.theme_use("vista")
+        elif not sys.platform.startswith("win") and "clam" in names:
+            style.theme_use("clam")
         if sys.platform.startswith("win"):
             family = "Microsoft YaHei UI"
         else:
-            family = tkfont.nametofont("TkDefaultFont").actual("family")
+            fams = set(tkfont.families(self.root))
+            family = next((f for f in ("PingFang SC", "Noto Sans CJK SC", "WenQuanYi Zen Hei") if f in fams),
+                          tkfont.nametofont("TkDefaultFont").actual("family"))
         for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
             try:
                 tkfont.nametofont(name).configure(family=family)
             except Exception:
                 pass
         self.family = family
+        fams = set(tkfont.families(self.root))
+        self.mono = next((f for f in ("Consolas", "Cascadia Mono", "WenQuanYi Zen Hei Mono", "Noto Sans Mono CJK SC")
+                          if f in fams), "TkFixedFont")
         self.zoom = min(max(float(self.settings.get("zoom", 1.0) or 1.0), 0.7), 1.6)
         self._fonts = {}
 
@@ -497,148 +466,53 @@ class App:
             """命名字体：缩放时只要改字号，所有用到它的控件一起变。"""
             key = (size,) + tuple(w)
             if key not in self._fonts:
-                self._fonts[key] = tkfont.Font(family=family, size=max(6, round(size * self.zoom)),
+                fam = self.mono if "mono" in w else family
+                self._fonts[key] = tkfont.Font(family=fam, size=max(6, round(size * self.zoom)),
                                                weight="bold" if "bold" in w else "normal")
             return self._fonts[key]
         self.F = F
         self._scale_text_fonts()
-        self.root.configure(bg=C["page"])
-        for k, v in {"*TCombobox*Listbox.background": C["card"], "*TCombobox*Listbox.foreground": C["text"],
-                     "*TCombobox*Listbox.selectBackground": C["select"],
-                     "*TCombobox*Listbox.selectForeground": C["text"], "*TCombobox*Listbox.font": F(9)}.items():
-            self.root.option_add(k, v)
 
-        style.configure(".", background=C["card"], foreground=C["text"], font=F(9), bordercolor=C["line"],
-                        lightcolor=C["card"], darkcolor=C["card"], troughcolor=C["border"],
-                        focuscolor=C["accent"], selectbackground=C["select"], selectforeground=C["text"],
-                        insertcolor=C["text"])
-        style.configure("TFrame", background=C["card"])
-        style.configure("Page.TFrame", background=C["page"])
-        style.configure("TLabel", background=C["card"], foreground=C["label"])
-        style.configure("Page.TLabel", background=C["page"], foreground=C["label"])
-        style.configure("CardTitle.TLabel", font=F(10, "bold"), foreground=C["text"])
-        style.configure("Hint.TLabel", foreground=C["muted"], font=F(9))
-        style.configure("Stat.TLabel", foreground=C["muted"], font=F(9))
+        # 普通 tk 控件（文本框、外框）跟着系统主题的底色
+        bg = style.lookup("TFrame", "background") or "#F0F0F0"
+        C.update(page=bg, card=bg, head=bg, stripe="#F7F7F7")
+        self.root.configure(bg=bg)
+        self.root.option_add("*TCombobox*Listbox.font", F(9))
+
+        style.configure(".", font=F(9))
+        for w in ("TLabel", "TButton", "TCheckbutton", "TRadiobutton", "TEntry", "TCombobox", "TSpinbox",
+                  "TLabelframe.Label", "TNotebook.Tab"):
+            style.configure(w, font=F(9))
+        # 原来的样式名都保留（界面代码在用），只是不再改颜色
+        style.configure("Hint.TLabel", foreground=C["muted"])
+        style.configure("Page.TLabel")
+        style.configure("CardTitle.TLabel", font=F(9, "bold"))
+        style.configure("Stat.TLabel", foreground=C["muted"])
         style.configure("StatStrong.TLabel", foreground=C["accent_text"], font=F(9, "bold"))
-        style.configure("Title.TLabel", font=F(12, "bold"), foreground=C["text"])
-        style.configure("PageTitle.TLabel", background=C["page"], foreground=C["text"], font=F(12, "bold"))
-        style.configure("PageHint.TLabel", background=C["page"], foreground=C["accent_text"], font=F(9))
-
-        # 按钮
-        style.configure("TButton", background=C["card"], foreground=C["label"], bordercolor=C["line"],
-                        lightcolor=C["card"], darkcolor=C["card"], padding=(12, 4), font=F(9))
-        style.map("TButton",
-                  background=[("disabled", C["card"]), ("pressed", "#E9EEF4"), ("active", "#F2F5F9")],
-                  foreground=[("disabled", C["faint"])],
-                  bordercolor=[("disabled", C["border"]), ("focus", C["accent"]), ("active", "#B9C3D0")],
-                  lightcolor=[("pressed", "#E9EEF4"), ("active", "#F2F5F9")],
-                  darkcolor=[("pressed", "#E9EEF4"), ("active", "#F2F5F9")])
-        style.configure("Accent.TButton", background=C["accent"], foreground="#FFFFFF", bordercolor=C["accent"],
-                        lightcolor=C["accent"], darkcolor=C["accent"], padding=(14, 5), font=F(9, "bold"))
-        style.map("Accent.TButton",
-                  background=[("disabled", "#A9C9C5"), ("pressed", C["accent_hover"]), ("active", C["accent_hover"])],
-                  foreground=[("disabled", "#F4F8F7")],
-                  bordercolor=[("disabled", "#A9C9C5"), ("active", C["accent_hover"])],
-                  lightcolor=[("disabled", "#A9C9C5"), ("active", C["accent_hover"])],
-                  darkcolor=[("disabled", "#A9C9C5"), ("active", C["accent_hover"])])
-        style.configure("Big.Accent.TButton", padding=(26, 8), font=F(10, "bold"))
-        style.configure("Danger.TButton", foreground=C["danger"], bordercolor="#F3B4B4")
-        style.map("Danger.TButton",
-                  background=[("disabled", C["page"]), ("active", C["danger_soft"])],
-                  foreground=[("disabled", C["faint"])],
-                  bordercolor=[("disabled", C["border"]), ("active", C["danger"])])
-        style.configure("Page.TButton", background=C["page"], lightcolor=C["page"], darkcolor=C["page"])
-        style.map("Page.TButton", background=[("disabled", C["page"]), ("active", "#E7EBF1")])
-        style.configure("Zoom.TButton", background=C["page"], lightcolor=C["page"], darkcolor=C["page"],
-                        padding=(6, 3), width=-2)
-        style.map("Zoom.TButton", background=[("active", "#E7EBF1")])
-        style.configure("Chip.TButton", background="#F1F4F8", bordercolor="#F1F4F8", lightcolor="#F1F4F8",
-                        darkcolor="#F1F4F8", foreground=C["label"], padding=(10, 3), font=F(9), width=-4)
-        style.map("Chip.TButton",
-                  background=[("disabled", "#F8FAFC"), ("active", C["accent_soft"])],
-                  foreground=[("disabled", "#C3CAD4"), ("active", C["accent_text"])],
-                  bordercolor=[("disabled", "#F8FAFC"), ("active", C["accent_soft"])],
-                  lightcolor=[("disabled", "#F8FAFC"), ("active", C["accent_soft"])],
-                  darkcolor=[("disabled", "#F8FAFC"), ("active", C["accent_soft"])])
-        style.configure("ChipOn.TButton", background=C["accent_soft"], bordercolor=C["accent"],
-                        lightcolor=C["accent_soft"], darkcolor=C["accent_soft"], foreground=C["accent_text"],
-                        padding=(10, 3), font=F(9), width=-4)
-        style.map("ChipOn.TButton", background=[("disabled", "#F8FAFC"), ("active", C["accent_soft"])],
-                  foreground=[("disabled", "#C3CAD4")])
-
-        # 输入框
-        for w in ("TEntry", "TCombobox", "TSpinbox"):
-            style.configure(w, fieldbackground=C["card"], background=C["card"], foreground=C["text"],
-                            bordercolor=C["line"], lightcolor=C["card"], darkcolor=C["card"],
-                            arrowcolor=C["muted"], padding=(6, 4))
-            style.map(w, bordercolor=[("focus", C["accent"])], lightcolor=[("focus", C["accent"])],
-                      fieldbackground=[("readonly", C["card"]), ("disabled", C["stripe"])],
-                      foreground=[("disabled", C["faint"])])
-        # 复选框 / 单选框：用抗锯齿图标代替 clam 主题自带的「X」
-        size = min((16, 20, 24), key=lambda v: abs(v - 16 * self.scale))
-        self._icons = {k[:-len(f"_{size}")]: tk.PhotoImage(data=v)
-                       for k, v in ui_icons.ICONS.items() if k.endswith(f"_{size}")}
-        for kind, w, el in (("cb", "TCheckbutton", "Checkbutton"), ("rb", "TRadiobutton", "Radiobutton")):
-            ic = lambda st: self._icons[f"{kind}_{st}"]
-            name = f"Flat.{el}.indicator"
-            try:
-                style.element_create(name, "image", ic("off"),
-                                     ("disabled", "selected", ic("on_dis")), ("disabled", ic("off_dis")),
-                                     ("selected", ic("on")), ("active", ic("hover")), sticky="w")
-            except tk.TclError:
-                pass                                   # 已创建过（重复打开窗口时）
-            style.layout(w, [(f"{el}.padding", {"sticky": "nswe", "children": [
-                (name, {"side": "left", "sticky": ""}),
-                (f"{el}.focus", {"side": "left", "sticky": "w", "children": [
-                    (f"{el}.label", {"sticky": "nswe"})]})]})])
-            style.configure(w, background=C["card"], foreground=C["label"], padding=(0, 2), focuscolor=C["card"])
-            style.map(w, background=[("active", C["card"])], foreground=[("disabled", C["faint"])])
-
-        # 标签页
-        style.configure("TNotebook", background=C["card"], bordercolor=C["border"], lightcolor=C["card"],
-                        darkcolor=C["card"], tabmargins=(0, 0, 0, 0))
-        style.configure("TNotebook.Tab", background="#F1F4F8", foreground=C["muted"], bordercolor=C["border"],
-                        lightcolor="#F1F4F8", darkcolor="#F1F4F8", padding=(18, 7), font=F(9, "bold"))
-        style.map("TNotebook.Tab",
-                  background=[("selected", C["card"]), ("active", C["accent_soft"])],
-                  foreground=[("selected", C["accent_text"]), ("active", C["accent_text"])],
-                  lightcolor=[("selected", C["accent"])], bordercolor=[("selected", C["border"])])
-
-        # 表格
-        style.configure("Treeview", background=C["card"], fieldbackground=C["card"], foreground=C["text"],
-                        bordercolor=C["border"], lightcolor=C["card"], darkcolor=C["card"],
-                        rowheight=self._row_h(), font=F(9))
-        style.map("Treeview", background=[("selected", C["select"])], foreground=[("selected", C["text"])])
-        style.configure("Treeview.Heading", background=C["head"], foreground=C["muted"], font=F(9, "bold"),
-                        bordercolor=C["border"], lightcolor=C["head"], darkcolor=C["head"], relief="flat",
-                        padding=(8, 6))
-        style.map("Treeview.Heading", background=[("active", "#EDF1F6")])
-
-        # 滚动条 / 进度条 / 分隔条
-        for name, trough, thumb in (("Vertical.TScrollbar", C["card"], "#CDD4DE"),
-                                    ("Horizontal.TScrollbar", C["card"], "#CDD4DE"),
-                                    ("Log.Vertical.TScrollbar", C["log_bg"], "#3A4350")):
-            style.configure(name, background=thumb, troughcolor=trough, bordercolor=trough, lightcolor=thumb,
-                            darkcolor=thumb, arrowcolor=C["muted"], gripcount=0, arrowsize=self.px(11),
-                            relief="flat")
-            style.map(name, background=[("active", "#9AA6B6")])
-        style.configure("Accent.Horizontal.TProgressbar", troughcolor="#E1E6ED", background=C["accent"],
-                        bordercolor="#E1E6ED", lightcolor=C["accent"], darkcolor=C["accent"],
-                        thickness=self.px(8))
-        style.configure("TPanedwindow", background=C["page"])
-        style.configure("Sash", sashthickness=self.px(12), gripcount=0, background=C["page"],
-                        lightcolor=C["page"], bordercolor=C["page"])
+        style.configure("Title.TLabel", font=F(10, "bold"))
+        style.configure("PageTitle.TLabel", font=F(10, "bold"))
+        style.configure("PageHint.TLabel", foreground=C["accent_text"])
+        style.configure("Accent.TButton", font=F(9, "bold"))
+        style.configure("Big.Accent.TButton", font=F(9, "bold"), padding=(14, 4))
+        for name in ("Danger.TButton", "Page.TButton"):
+            style.configure(name)
+        style.configure("Zoom.TButton", padding=(2, 0), width=-2)
+        style.configure("Chip.TButton", padding=(4, 0), width=-4)
+        style.configure("ChipOn.TButton", padding=(4, 0), width=-4, foreground=C["accent_text"], font=F(9, "bold"))
+        style.configure("Treeview", rowheight=self._row_h(), font=F(9))
+        style.configure("Treeview.Heading", font=F(9))
+        style.configure("Accent.Horizontal.TProgressbar")
+        style.configure("Log.Vertical.TScrollbar")
 
     def _card(self, parent, title, subtitle=None, collapse_key=None, summary_var=None):
-        """白色卡片：标题行 + 内容区。返回 (卡片, 标题行, 内容区)。
-        collapse_key：可折叠（点标题行折叠 / 展开，状态记在设置里）；summary_var：折叠时标题行显示的摘要。"""
-        outer = tk.Frame(parent, bg=C["card"], highlightthickness=1, highlightbackground=C["border"],
-                         highlightcolor=C["border"])
+        """分组框（ttk.LabelFrame，系统原生外观）：标题行在边框上，内容在框里。返回 (外框, 标题行, 内容区)。
+        collapse_key：可折叠（点标题折叠 / 展开，状态记在设置里）；summary_var：折叠时标题行显示的摘要。"""
+        outer = ttk.LabelFrame(parent, padding=(10, 2, 10, 8))
         head = ttk.Frame(outer)
-        head.pack(fill="x", padx=16, pady=(9, 0))
+        outer.configure(labelwidget=head)
         arrow = None
         if collapse_key:
-            arrow = ttk.Label(head, text="▾", style="Hint.TLabel", width=2, cursor="hand2")
+            arrow = ttk.Label(head, text="▾", width=2, cursor="hand2")
             arrow.pack(side="left")
         t = ttk.Label(head, text=title, style="CardTitle.TLabel", cursor="hand2" if collapse_key else "")
         t.pack(side="left")
@@ -646,10 +520,10 @@ class App:
         if subtitle or summary_var is not None:
             sub = ttk.Label(head, text=subtitle or "", style="Hint.TLabel")
             sub.pack(side="left", padx=(10, 0))
-        body = ttk.Frame(outer, padding=(16, 6, 16, 11))
+        body = ttk.Frame(outer)
         body.pack(fill="both", expand=True)
         if collapse_key:
-            pad = tk.Frame(outer, bg=C["card"], height=9)
+            pad = ttk.Frame(outer, height=4)
 
             def apply(collapsed):
                 self.collapsed[collapse_key] = collapsed
@@ -743,35 +617,27 @@ class App:
         if hasattr(self, "zoom_var"):
             self.zoom_var.set(f"{round(self.zoom * 100)}%")
 
-    def _build_header(self):
-        """顶部一行：标题 + 定时下载提示 + 缩放。用浅色、普通控件，不再用深色横幅和自绘图标。"""
-        inner = ttk.Frame(self.root, style="Page.TFrame", padding=(16, 10, 16, 0))
-        inner.grid(row=0, column=0, sticky="ew")
-        ttk.Label(inner, text=APP_TITLE, style="PageTitle.TLabel").pack(side="left")
-        self.sched_var = tk.StringVar()
-        self.sched_chip = ttk.Label(inner, textvariable=self.sched_var, style="PageHint.TLabel", cursor="hand2")
-        self.sched_chip.bind("<Button-1>", lambda e: self._edit_schedule())
-        # 右上角：缩放和最适窗口
-        zm = ttk.Frame(inner, style="Page.TFrame")
-        zm.pack(side="right", padx=(12, 0))
+    def _build_corner(self, parent):
+        """标签页那一行的右侧：缩放、最适窗口、检查更新（和 tidyppt-station 一样放在标签页右上角，不另占一行）。"""
+        zm = ttk.Frame(parent)
         ttk.Button(zm, text="－", style="Zoom.TButton", command=lambda: self._zoom_step(-1)).pack(side="left")
         self.zoom_var = tk.StringVar()
-        zl = ttk.Label(zm, textvariable=self.zoom_var, style="Page.TLabel", width=5, anchor="center", cursor="hand2")
+        zl = ttk.Label(zm, textvariable=self.zoom_var, width=5, anchor="center", cursor="hand2")
         zl.pack(side="left")
         zl.bind("<Button-1>", lambda e: self._set_zoom(1.0))
         ttk.Button(zm, text="＋", style="Zoom.TButton", command=lambda: self._zoom_step(1)).pack(side="left")
-        ttk.Button(zm, text="最适窗口", style="Page.TButton", command=self._best_fit).pack(side="left", padx=(8, 0))
+        ttk.Button(zm, text="最适窗口", command=self._best_fit).pack(side="left", padx=(8, 0))
         import yz_update
         if yz_update.app_root():                   # 安装版 / 文件夹版才能小更新；源码运行用 git pull
-            self.update_btn = ttk.Button(zm, text="检查更新", style="Page.TButton", command=self._check_update)
+            self.update_btn = ttk.Button(zm, text="检查更新", command=self._check_update)
             self.update_btn.pack(side="left", padx=(8, 0))
+        return zm
 
     def _build_ui(self):
-        self.root.rowconfigure(1, weight=1)
+        self.root.rowconfigure(0, weight=1)
         self.root.columnconfigure(0, weight=1)
-        self._build_header()
-        outer = ttk.Frame(self.root, style="Page.TFrame", padding=(16, 12, 16, 10))
-        outer.grid(row=1, column=0, sticky="nsew")
+        outer = ttk.Frame(self.root, style="Page.TFrame", padding=(10, 8, 10, 8))
+        outer.grid(row=0, column=0, sticky="nsew")
         outer.columnconfigure(0, weight=1)
         outer.rowconfigure(2, weight=1)
 
@@ -780,10 +646,11 @@ class App:
         self.add_summary = tk.StringVar(value="已折叠，点这里展开继续添加任务")
         card, head, body = self._card(outer, "添加下载任务", "选好条件后点「＋ 添加到任务列表」，可以混合添加各种任务",
                                       collapse_key="add", summary_var=self.add_summary)
-        card.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        card.grid(row=1, column=0, sticky="ew", pady=(0, 8))
         body.columnconfigure(0, weight=1)
-        self.nb = TabBar(body, (self.F(10), self.F(10, "bold")))
-        self.nb.grid(row=0, column=0, sticky="ew")
+        self.nb = TabBar(body)
+        self.nb.grid(row=0, column=0, sticky="ew", pady=(4, 0))
+        self._build_corner(body).place(in_=self.nb, relx=1.0, y=0, anchor="ne")
         self._tab_report(self.nb)
         self._tab_transfer(self.nb)
         self._tab_sow(self.nb)
@@ -805,7 +672,7 @@ class App:
         self.settings_summary = tk.StringVar()
         card, head, f = self._card(outer, "账号与设置", "所有功能共用；账号密码也可写在程序目录的 .env 中",
                                    collapse_key="settings", summary_var=self.settings_summary)
-        card.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        card.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         f.columnconfigure(1, weight=1)
         f.columnconfigure(3, weight=1)
         self.user_var = tk.StringVar()
@@ -1440,7 +1307,7 @@ class App:
         box.rowconfigure(0, weight=1)
         self.g_text = tk.Text(box, height=4, width=30, font=self.F(9), relief="flat", borderwidth=0,
                               highlightthickness=0, padx=6, pady=4, wrap="none", undo=True,
-                              selectbackground=C["select"], background=C["card"], foreground=C["text"])
+                              selectbackground=C["select"], background=C["field"], foreground=C["text"])
         self.g_text.grid(row=0, column=0, sticky="nsew")
         sb = ttk.Scrollbar(box, orient="vertical", command=self.g_text.yview)
         sb.grid(row=0, column=1, sticky="ns")
@@ -1616,7 +1483,7 @@ class App:
         box.rowconfigure(0, weight=1)
         self.e_text = tk.Text(box, height=5, width=30, font=self.F(9), relief="flat", borderwidth=0,
                               highlightthickness=0, padx=6, pady=4, wrap="none", undo=True,
-                              selectbackground=C["select"], background=C["card"], foreground=C["text"])
+                              selectbackground=C["select"], background=C["field"], foreground=C["text"])
         self.e_text.grid(row=0, column=0, sticky="nsew")
         sb = ttk.Scrollbar(box, orient="vertical", command=self.e_text.yview)
         sb.grid(row=0, column=1, sticky="ns")
@@ -1728,7 +1595,7 @@ class App:
         box.rowconfigure(0, weight=1)
         self.p_text = tk.Text(box, height=4, width=30, font=self.F(9), relief="flat", borderwidth=0,
                               highlightthickness=0, padx=6, pady=4, wrap="none", undo=True,
-                              selectbackground=C["select"], background=C["card"], foreground=C["text"])
+                              selectbackground=C["select"], background=C["field"], foreground=C["text"])
         self.p_text.grid(row=0, column=0, sticky="nsew")
         sb = ttk.Scrollbar(box, orient="vertical", command=self.p_text.yview)
         sb.grid(row=0, column=1, sticky="ns")
@@ -1939,7 +1806,7 @@ class App:
         card, head, f = self._card(outer, "下载任务", "双击已完成的任务可打开文件 / 文件夹")
         outer.add(card, weight=3)
         self.stat_var = tk.StringVar(value="暂无任务")
-        ttk.Label(head, textvariable=self.stat_var, style="StatStrong.TLabel").pack(side="right")
+        ttk.Label(head, textvariable=self.stat_var, style="StatStrong.TLabel").pack(side="left", padx=(16, 0))
         f.rowconfigure(0, weight=1)
         f.columnconfigure(0, weight=1)
         cols = ("seq", "kind", "desc", "status", "count", "elapsed", "file")
@@ -2001,26 +1868,26 @@ class App:
         card, head, f = self._card(outer, "运行日志")
         outer.add(card, weight=2)
         b = ttk.Button(head, text="清空", style="Chip.TButton", command=self._clear_log)
-        b.pack(side="right")
+        b.pack(side="left", padx=(12, 0))
         f.rowconfigure(0, weight=1)
         f.columnconfigure(0, weight=1)
-        box = tk.Frame(f, bg=C["log_bg"])
+        box = tk.Frame(f, bg=C["log_bg"], highlightthickness=1, highlightbackground=C["border"])
         box.grid(row=0, column=0, sticky="nsew")
         box.rowconfigure(0, weight=1)
         box.columnconfigure(0, weight=1)
         self.log_text = tk.Text(box, height=4, state="disabled", wrap="word", relief="flat", borderwidth=0,
-                                highlightthickness=0, font=self.F(9), background=C["log_bg"],
-                                foreground=C["log_fg"], insertbackground=C["log_fg"], padx=12, pady=8,
-                                selectbackground="#264F78", spacing1=2)
+                                highlightthickness=0, font=self.F(9, "mono"), background=C["log_bg"],
+                                foreground=C["log_fg"], insertbackground=C["log_fg"], padx=8, pady=6,
+                                selectbackground=C["select"], spacing1=1)
         self.log_text.grid(row=0, column=0, sticky="nsew")
-        sb = ttk.Scrollbar(box, orient="vertical", command=self.log_text.yview, style="Log.Vertical.TScrollbar")
+        sb = ttk.Scrollbar(box, orient="vertical", command=self.log_text.yview)
         sb.grid(row=0, column=1, sticky="ns")
         self.log_text.configure(yscrollcommand=sb.set)
         self.log_text.tag_configure("time", foreground=C["log_time"])
-        self.log_text.tag_configure("err", foreground="#FF7B72")
-        self.log_text.tag_configure("ok", foreground="#56D364")
-        self.log_text.tag_configure("warn", foreground="#E3B341")
-        self.log_text.tag_configure("head", foreground="#79C0FF")
+        self.log_text.tag_configure("err", foreground="#C42B1C")
+        self.log_text.tag_configure("ok", foreground="#107C10")
+        self.log_text.tag_configure("warn", foreground="#B8650A")
+        self.log_text.tag_configure("head", foreground="#005FB8")
 
     def _clear_log(self):
         self.log_text.configure(state="normal")
@@ -2029,7 +1896,7 @@ class App:
 
     def _build_bottom_bar(self, outer):
         bar = ttk.Frame(outer, style="Page.TFrame")
-        bar.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        bar.grid(row=3, column=0, sticky="ew", pady=(8, 0))
         bar.columnconfigure(1, weight=1)
         prog = ttk.Frame(bar, style="Page.TFrame")
         prog.grid(row=0, column=0, sticky="w")
@@ -2038,20 +1905,23 @@ class App:
         self.progress.pack(side="left")
         self.pct_var = tk.StringVar(value="")
         ttk.Label(prog, textvariable=self.pct_var, style="Page.TLabel", width=5).pack(side="left", padx=(8, 0))
+        self.sched_var = tk.StringVar()
+        self.sched_chip = ttk.Label(bar, textvariable=self.sched_var, style="PageHint.TLabel", cursor="hand2")
+        self.sched_chip.bind("<Button-1>", lambda e: self._edit_schedule())
         self.status_var = tk.StringVar(value="就绪")
         st = ttk.Label(bar, textvariable=self.status_var, style="Page.TLabel", justify="left")
         st.grid(row=0, column=1, sticky="ew", padx=8)
         # 文字太长时自动换成两行，不会被右边的按钮挡住
         st.bind("<Configure>", lambda e: st.configure(wraplength=max(e.width - 4, 80)))
-        b_sch = ttk.Button(bar, text="⏰ 定时下载", style="Page.TButton", command=self._edit_schedule)
+        b_sch = ttk.Button(bar, text="定时下载", command=self._edit_schedule)
         b_sch.grid(row=0, column=2, padx=(0, 8))
         self.lock_widgets.append(b_sch)
-        ttk.Button(bar, text="📂 打开下载目录", style="Page.TButton", command=self._open_dir).grid(
+        ttk.Button(bar, text="打开下载目录", command=self._open_dir).grid(
             row=0, column=3, padx=(0, 8))
-        self.stop_btn = ttk.Button(bar, text="■ 停止", width=8, style="Danger.TButton", command=self._stop,
+        self.stop_btn = ttk.Button(bar, text="停止", command=self._stop,
                                    state="disabled")
         self.stop_btn.grid(row=0, column=4, padx=(0, 8))
-        self.start_btn = ttk.Button(bar, text="▶  开始下载", style="Big.Accent.TButton", command=self._start)
+        self.start_btn = ttk.Button(bar, text="开始下载", style="Big.Accent.TButton", command=self._start)
         self.start_btn.grid(row=0, column=5)
 
     def _fit_window(self):
@@ -2816,15 +2686,15 @@ class App:
         if self.sched["mode"] == "off" or not self.sched["templates"] or not nxt:
             text = ""
         elif self.sched["mode"] == "windows":
-            text = f"⏰  下次定时下载  {nxt:%m-%d %H:%M}  ·  Windows 计划任务"
+            text = f"下次定时下载  {nxt:%m-%d %H:%M}  ·  Windows 计划任务"
         else:
-            text = f"⏰  下次定时下载  {nxt:%m-%d %H:%M}  ·  需保持程序开着"
+            text = f"下次定时下载  {nxt:%m-%d %H:%M}  ·  需保持程序开着"
         if text != self.sched_var.get():
             self.sched_var.set(text)
             if text:
-                self.sched_chip.pack(side="right")
+                self.sched_chip.grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
             else:
-                self.sched_chip.pack_forget()
+                self.sched_chip.grid_remove()
 
     def _check_schedule(self):
         now = time.time()
@@ -2978,7 +2848,7 @@ class App:
         lst = tk.Listbox(box, height=8, font=self.F(9), activestyle="none", selectmode="extended",
                          relief="flat", borderwidth=0, highlightthickness=1, highlightbackground=C["line"],
                          highlightcolor=C["accent"], selectbackground=C["select"], selectforeground=C["text"],
-                         background=C["card"], foreground=C["text"])
+                         background=C["field"], foreground=C["text"])
         lst.grid(row=0, column=0, sticky="nsew")
 
         def fill():
