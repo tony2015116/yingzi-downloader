@@ -367,7 +367,8 @@ const rec = (u, st, t0, ct, cd) => { yz.done++;
   if (yz.last.length > 30) yz.last.shift(); };
 // 接口模式用：每类请求最近一次的写法（地址、方法、请求头、请求体）和每个 JSON 接口最近一次的返回。
 // 只放在页面内存里，不写磁盘、不传给 Python（请求头里有登录凭据）；页面刷新就没有了。
-yz.tpl = {}; yz.bodies = {};
+// 返回可能乱序（先发的慢请求后到）：每类接口只保留最后「发出」的那次请求的返回，不是最后「到达」的。
+yz.tpl = {}; yz.bodies = {}; yz.sq = 0; yz.bsq = {};
 const norm = u => { try { const x = new URL(String(u), location.href);
   return x.origin + x.pathname.replace(/\\/\\d{6,}(?=\\/|$)/g, '/{id}'); } catch (e) { return String(u || '').split('?')[0]; } };
 const keep = (o, k, v) => { delete o[k]; o[k] = v; const ks = Object.keys(o); if (ks.length > 60) delete o[ks[0]]; };
@@ -377,14 +378,15 @@ const plainHeaders = h => { const o = {}; try { if (!h) return o;
 const saveTpl = (m, u, h, wc, body) => { try { keep(yz.tpl, norm(u), {m: (m || 'GET').toUpperCase(),
   u: new URL(String(u), location.href).href, h: h, wc: !!wc,
   b: typeof body === 'string' && body.length < 2000000 ? body : null}); } catch (e) {} };
-const saveBody = (u, ct, text, obj) => { try { if (obj === undefined) { if (!/json/i.test(ct || '') || !text || text.length > 3000000) return;
-  obj = JSON.parse(text); } if (obj && typeof obj === 'object') keep(yz.bodies, norm(u), obj); } catch (e) {} };
+const saveBody = (u, ct, text, obj, sq) => { try { const k = norm(u); if ((yz.bsq[k] || 0) > (sq || 0)) return;
+  if (obj === undefined) { if (!/json/i.test(ct || '') || !text || text.length > 3000000) return;
+  obj = JSON.parse(text); } if (obj && typeof obj === 'object') { keep(yz.bodies, k, obj); yz.bsq[k] = sq || 0; } } catch (e) {} };
 const XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send, XH = XMLHttpRequest.prototype.setRequestHeader;
 XMLHttpRequest.prototype.open = function (m, u) { this.__yzu = u; this.__yzm = m; this.__yzh = {}; return XO.apply(this, arguments); };
 XMLHttpRequest.prototype.setRequestHeader = function (k, v) { try { (this.__yzh = this.__yzh || {})[k] = v; } catch (e) {}
   return XH.apply(this, arguments); };
 XMLHttpRequest.prototype.send = function (body) {
-  const t0 = Date.now(), x = this; let fin = false; const reqShape = bodyShape(body);
+  const t0 = Date.now(), x = this, sq = ++yz.sq; let fin = false; const reqShape = bodyShape(body);
   if (SKIP.test(String(x.__yzu || ''))) return XS.apply(this, arguments);
   saveTpl(x.__yzm, x.__yzu, Object.assign({}, x.__yzh || {}), x.withCredentials, body);
   yz.pending++; yz.started++;
@@ -394,8 +396,8 @@ XMLHttpRequest.prototype.send = function (body) {
     try { ct = x.getResponseHeader('content-type') || ''; cd = x.getResponseHeader('content-disposition') || ''; } catch (e) {}
     let res = null, sz = null;
     try { if (x.responseType === '' || x.responseType === 'text') { grab(x.responseText); sz = x.responseText.length; res = resShape(ct, x.responseText);
-            saveBody(x.__yzu, ct, x.responseText); }
-          else if (x.responseType === 'json') { grab(JSON.stringify(x.response)); res = shape(x.response); saveBody(x.__yzu, ct, null, x.response); }
+            saveBody(x.__yzu, ct, x.responseText, undefined, sq); }
+          else if (x.responseType === 'json') { grab(JSON.stringify(x.response)); res = shape(x.response); saveBody(x.__yzu, ct, null, x.response, sq); }
           else if (x.response && x.response.size !== undefined) sz = x.response.size;
           else if (x.response && x.response.byteLength !== undefined) sz = x.response.byteLength; } catch (e) {}
     rec(x.__yzu, x.status, t0, ct, cd);
@@ -405,7 +407,7 @@ XMLHttpRequest.prototype.send = function (body) {
 if (window.fetch) {
   const F = window.fetch;
   window.fetch = function (i, init) {
-    const t0 = Date.now(), u = (i && i.url) || i;
+    const t0 = Date.now(), u = (i && i.url) || i, sq = ++yz.sq;
     if (SKIP.test(String(u || ''))) return F.apply(window, arguments);
     const m = (init && init.method) || (i && i.method) || 'GET', reqShape = bodyShape(init && init.body);
     if (!(init && init.__yz)) saveTpl(m, u, plainHeaders((init && init.headers) || (i && i.headers)),
@@ -416,7 +418,7 @@ if (window.fetch) {
              const ct = r.headers.get('content-type') || '', cd = r.headers.get('content-disposition') || '';
              rec(u, r.status, t0, ct, cd);
              const len = parseInt(r.headers.get('content-length') || '', 10);
-             if (/json|text/i.test(ct)) { try { r.clone().text().then(t => { grab(t); saveBody(u, ct, t);
+             if (/json|text/i.test(ct)) { try { r.clone().text().then(t => { grab(t); saveBody(u, ct, t, undefined, sq);
                try { api(m, u, r.status, t0, t.length, ct, cd, reqShape, resShape(ct, t)); } catch (e) {} }); } catch (e) {} }
              else { try { api(m, u, r.status, t0, isNaN(len) ? null : len, ct, cd, reqShape, null); } catch (e) {} }
              return r; },
@@ -459,6 +461,25 @@ def net_reset(driver):
 
 def net_state(driver):
     return _js(driver, JS_NET_STATE)
+
+
+def wait_net_idle(driver, timeout=30, quiet=0.6):
+    """等页面里正在进行的请求都返回（并安静 quiet 秒）。返回等了多少秒；超时也照常返回。"""
+    t0 = time.time()
+    calm = None
+    while time.time() - t0 < timeout:
+        check_stop()
+        st = net_state(driver)
+        if not st:                       # 没装上监控：不等
+            return 0.0
+        if st.get("p"):
+            calm = None
+        elif calm is None:
+            calm = time.time()
+        elif time.time() - calm >= quiet:
+            break
+        time.sleep(0.2)
+    return time.time() - t0
 
 
 def net_pick(driver, which="slowest"):
@@ -1008,8 +1029,11 @@ def _launch(kind, binary, download_dir, user_agent=None):
             os.makedirs(profile, exist_ok=True)
         except OSError:
             profile = None
+    SESSION["profile"] = None
     try:
-        return _launch_once(kind, binary, download_dir, user_agent, profile)
+        d = _launch_once(kind, binary, download_dir, user_agent, profile)
+        SESSION["profile"] = profile
+        return d
     except Exception as e:
         if not profile:
             raise
@@ -1066,6 +1090,8 @@ def create_driver(download_dir):
     CURRENT_DRIVER = driver
     SESSION["browser_dir"] = os.path.abspath(download_dir)   # 浏览器启动时的默认下载目录
     allow_downloads(driver, download_dir)
+    if CONFIG.get("KEEP_LOGIN") and SESSION.get("profile"):
+        keep_login_prepare(driver)
     driver.set_page_load_timeout(60)
     return driver
 
@@ -1091,6 +1117,109 @@ CAPTCHA_CSS = ("[class*='captcha'], [id*='captcha'], [class*='geetest'], [class*
                "[class*='slide-verify'], [class*='verifybox'], iframe[src*='captcha']")
 HOME_XPATH = ("//*[contains(text(),'养殖生产') or contains(text(),'养殖公共') or contains(text(),'统计报表') "
               "or contains(text(),'个体养殖') or contains(text(),'报表名称')]")
+
+
+# ---------------------------------------------------------------------
+# 记住登录：浏览器关闭时会丢掉「会话 Cookie」和 sessionStorage（实测 v1.2.0 每次启动都跳回登录页，
+# 隔 7 分钟也一样，不是平台过期）。登录成功后：
+#   · 会话 Cookie 改成保留 7 天（还是存在浏览器自己的登录缓存目录里，程序不另存）；
+#   · sessionStorage 在同一网站的 localStorage 里留一份，下次打开页面前由浏览器自己恢复。
+# 凭据的值只在浏览器里流转，日志只写名字。
+# ---------------------------------------------------------------------
+KEEP_SS_KEY = "__yz_keep_ss"
+KEEP_COOKIE_DAYS = 7
+KEEP_COOKIE_DOMAIN = "yingzi"          # 只处理平台自己的 Cookie
+JS_RESTORE_SS = """
+try { if (!sessionStorage.length) { const r = localStorage.getItem('%s');
+  if (r) { const o = JSON.parse(r); for (const k in (o.items || {})) sessionStorage.setItem(k, o.items[k]); } } } catch (e) {}
+""" % KEEP_SS_KEY
+JS_SAVE_SS = """
+const items = {}; let n = 0;
+try { for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i);
+  if (k) { items[k] = sessionStorage.getItem(k); n++; } } } catch (e) { return null; }
+try { if (n) localStorage.setItem('%s', JSON.stringify({t: Date.now(), items: items}));
+      else localStorage.removeItem('%s'); } catch (e) {}
+return n;
+""" % (KEEP_SS_KEY, KEEP_SS_KEY)
+# 只返回名字：本页 localStorage / sessionStorage 里像登录凭据的键，以及 JS 能看到的 Cookie 名
+JS_AUTH_NAMES = """
+const re = /token|auth|jwt|ticket|sess|sid|user|login|access|refresh/i, out = {ls: [], ss: [], ck: []};
+try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k !== '%s' && re.test(k)) out.ls.push(k); } } catch (e) {}
+try { for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i); if (k && re.test(k)) out.ss.push(k); } } catch (e) {}
+try { out.ck = document.cookie.split(';').map(c => c.split('=')[0].trim()).filter(k => k && re.test(k)); } catch (e) {}
+out.host = location.host; return out;
+""" % KEEP_SS_KEY
+
+
+def keep_login_prepare(driver):
+    """浏览器启动后：以后每打开一个页面，先把上次留的 sessionStorage 放回去（页面脚本运行之前）。"""
+    try:
+        driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": JS_RESTORE_SS})
+        return True
+    except Exception:
+        return False
+
+
+def _cdp_cookies(driver):
+    for cmd in ("Network.getAllCookies", "Storage.getCookies"):
+        try:
+            return (driver.execute_cdp_cmd(cmd, {}) or {}).get("cookies") or []
+        except Exception:
+            continue
+    return None
+
+
+def _names(xs, n=6):
+    xs = list(dict.fromkeys(x for x in xs if x))
+    return "、".join(xs[:n]) + (f" 等 {len(xs)} 个" if len(xs) > n else "") if xs else "无"
+
+
+def keep_login_save(driver):
+    """登录成功后调用：把会刷新就丢的凭据留住，并在日志里写明凭据放在哪（只写名字）。"""
+    parts = [f"首页 {_url_shape(driver.current_url)}"]
+    names = _js(driver, JS_AUTH_NAMES, default=None) or {}
+    n_ss = _js(driver, JS_SAVE_SS, default=None)
+    if n_ss:
+        parts.append(f"sessionStorage {n_ss} 项已留存（像凭据的：{_names(names.get('ss') or [])}）")
+    if names.get("ls"):
+        parts.append(f"localStorage 里像凭据的：{_names(names['ls'])}")
+    cookies = _cdp_cookies(driver)
+    if cookies is not None:
+        mine = [c for c in cookies if KEEP_COOKIE_DOMAIN in (c.get("domain") or "")]
+        sess = [c for c in mine if c.get("session") or not c.get("expires") or c.get("expires", 0) <= 0]
+        kept = []
+        exp = time.time() + KEEP_COOKIE_DAYS * 86400
+        for c in sess:
+            p = {k: c[k] for k in ("name", "value", "path", "secure", "httpOnly", "sameSite") if k in c}
+            dom = c.get("domain") or ""
+            if dom.startswith("."):
+                p["domain"] = dom
+            else:                                   # 只属于这个主机的 Cookie：用 url 设置，不扩大到子域名
+                p["url"] = ("https://" if c.get("secure") else "http://") + dom + (c.get("path") or "/")
+            p["expires"] = exp
+            try:
+                if (driver.execute_cdp_cmd("Network.setCookie", p) or {}).get("success", True):
+                    kept.append(c.get("name"))
+            except Exception:
+                pass
+        persist = [c.get("name") for c in mine if c not in sess]
+        parts.append(f"Cookie {len(mine)} 个（关浏览器即清除的 {len(sess)} 个：{_names([c.get('name') for c in sess])}"
+                     + (f"，已改为保留 {KEEP_COOKIE_DAYS} 天" if kept else "")
+                     + f"；本来就会保留的：{_names(persist)}）")
+    log("记住登录：" + "；".join(parts))
+
+
+def _url_shape(url):
+    """网址只留结构：路径和参数名，不留参数值（参数里可能有一次性登录票据）。"""
+    try:
+        u = urllib.parse.urlsplit(url)
+        frag_path, _, frag_q = (u.fragment or "").partition("?")
+        qs = [k for k, _ in urllib.parse.parse_qsl(u.query, keep_blank_values=True)]
+        fq = [k for k, _ in urllib.parse.parse_qsl(frag_q, keep_blank_values=True)]
+        return (u.netloc + u.path + ("?" + "&".join(qs) if qs else "")
+                + ("#" + frag_path + ("?" + "&".join(fq) if fq else "") if u.fragment else ""))[:160]
+    except Exception:
+        return "?"
 
 
 def _home_url_file():
@@ -1289,6 +1418,11 @@ def login(driver, username, password):
                 where = "?"
             log("登录状态已失效（" + ("跳回了登录页" if state == "form" else f"12 秒内没有进入系统，停在 {where}")
                 + "），重新登录")
+            left = _js(driver, JS_AUTH_NAMES, default=None) or {}
+            ck = _cdp_cookies(driver)
+            ck = [c.get("name") for c in (ck or []) if KEEP_COOKIE_DOMAIN in (c.get("domain") or "")]
+            log(f"  打开的是 {_url_shape(home)}；此时 {left.get('host') or '?'} 上：localStorage 像凭据的 "
+                f"{_names(left.get('ls') or [])}，sessionStorage {_names(left.get('ss') or [])}，Cookie {_names(ck)}")
             on_form = state == "form"
 
     last = None
@@ -1328,8 +1462,12 @@ def login(driver, username, password):
     dismiss_guide(driver)
     if _at_home(driver):
         SESSION["home_url"] = driver.current_url
-        if CONFIG.get("KEEP_LOGIN"):
+        if CONFIG.get("KEEP_LOGIN") and SESSION.get("profile"):
             _save_home_url(driver.current_url)
+            try:
+                keep_login_save(driver)
+            except Exception as e:                 # 只影响下次能不能免登录，不影响本次下载
+                log(f"记住登录：保存失败（{str(e)[:80]}）")
     log("登录成功")
 
 

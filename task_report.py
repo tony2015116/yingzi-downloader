@@ -959,6 +959,11 @@ def download_iteration(driver, group, known_total=None):
 
     t_set = time.time()
     net_hook(driver)
+    # 清空 / 改日期时页面会自动发查询（不带日期时要查全部数据，可能十几秒）。它若比我们的查询晚返回，
+    # 页面会显示它的条数（实测 5747 条显示成 95082 条，导致白白拆分）。所以先等它结束再点「查询」。
+    waited = core.wait_net_idle(driver, 60)
+    if waited >= 2:
+        log(f"等页面自动刷新结束（{waited:.0f} 秒）再查询")
     net_reset(driver)
     before_state = table_state(driver)
     before_total = query_total(driver)
@@ -973,6 +978,11 @@ def download_iteration(driver, group, known_total=None):
     # 是否拆分、文件名里的条数，都以导出的文件为准。
     log(f"页面显示共 {page_total if page_total is not None else '（未读取到）'} 条"
         + (f"，查询前显示 {before_total} 条" if before_total not in (None, page_total) else ""))
+    if known_total is None and page_total is not None and page_total > CONFIG["EXPORT_ROW_LIMIT"]:
+        api_total = _api_query_total(driver, group)
+        if api_total is not None and api_total != page_total and api_total <= CONFIG["EXPORT_ROW_LIMIT"]:
+            log(f"平台接口返回本次查询共 {api_total} 条，页面上的 {page_total} 条是别的查询留下的，以接口为准，不拆分")
+            page_total = api_total
     if known_total is None and page_total is not None and page_total > CONFIG["EXPORT_ROW_LIMIT"]:
         # 超过上限：平台要么拒绝导出、要么只导出前 5 万行（文件看起来正常，数据却不全），所以导出前就拆分。
         # 万一读到的是查询前的旧数字（以前出现过），分段下载完发现合计没超上限，会自动改回整段导出一个文件。
@@ -1065,6 +1075,27 @@ def plan(tasks):
 def _tkey(group):
     fld = _date_filter(group)
     return (group.get("org") or "", fld[0]) if fld else None
+
+
+def _api_query_total(driver, group):
+    """本次查询（请求里带着本段日期）接口返回的条数；几个表格组件取最大的。拿不到返回 None。"""
+    try:
+        s0, e0 = _dates(group)
+    except Exception:
+        return None
+    if s0 == e0:
+        return None
+    out = []
+    for k, t in (core.api_templates(driver) or {}).items():
+        b = t.get("b") or ""
+        if k.endswith("/getdata") and t.get("m") == "POST" and s0 in b and e0 in b:
+            body = core.api_body(driver, k)
+            data = body.get("data") if isinstance(body, dict) else None
+            try:
+                out.append(int(data.get("totalCount")))
+            except (AttributeError, TypeError, ValueError):
+                pass
+    return max(out) if out else None
 
 
 def _dates(group):

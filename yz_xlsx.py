@@ -800,14 +800,11 @@ def _info_sheet_parts(zin, info_sheet):
     rid = f"rIdYz{k}"
     m = re.search(r"<(?:(\w+):)?sheets\b[^>]*>", wb)
     pre = (m.group(1) + ":") if m and m.group(1) else ""
-    r_prefix = re.search(r'xmlns:(\w+)="' + re.escape(REL_NS) + '"', wb)
-    if r_prefix:
-        rp = r_prefix.group(1)
-        wb_new = wb
-    else:
-        rp = "r"
-        wb_new = re.sub(r"(<(?:\w+:)?workbook\b)", r'\1 xmlns:r="' + REL_NS + '"', wb, count=1)
-    entry = f'<{pre}sheet name="{escape(title, {chr(34): "&quot;"})}" sheetId="{max(ids) + 1}" {rp}:id="{rid}"/>'
+    # 关系命名空间在新加的 sheet 元素上自己声明：有的生成器（如 openpyxl + lxml）只在每个 sheet 上局部声明，
+    # 根元素上没有，沿用别处的前缀会变成「未定义的命名空间前缀」，Excel 打不开。
+    wb_new = wb
+    entry = (f'<{pre}sheet xmlns:r="{REL_NS}" name="{escape(title, {chr(34): "&quot;"})}" '
+             f'sheetId="{max(ids) + 1}" r:id="{rid}"/>')
     wb_new = wb_new.replace(f"</{pre}sheets>", entry + f"</{pre}sheets>", 1)
     rels_new = rels.replace("</Relationships>",
                             f'<Relationship Id="{rid}" Type="{WORKSHEET_REL}" '
