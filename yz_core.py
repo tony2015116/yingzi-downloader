@@ -15,6 +15,9 @@ import time
 import shutil
 import zipfile
 import datetime
+import functools
+import json
+import threading
 
 # 打包成无控制台的 exe 时 sys.stdout / sys.stderr 为 None，print 和第三方库写日志会出错
 for _s in ("stdout", "stderr"):
@@ -69,6 +72,77 @@ CONFIG = {
     "DATE_FOLDERS": True,              # 按日期范围自动放进「2026年 / 06月」子文件夹
     "FLAT": False,                     # True = 直接保存到所选文件夹，不建「功能 / 日期字段 / 年 / 月」子文件夹
 }
+
+
+# =====================================================================
+# 性能记录 / 接口记录（诊断用，写在程序目录）
+#   性能记录.csv   每个关键步骤的用时：时间, 功能, 步骤, 秒, 结果
+#   接口记录.jsonl 页面发出的每个网络请求：地址（不含参数值）、方法、状态、用时、大小，
+#                  以及请求和返回的结构（只有字段名和类型，不含任何数据内容、账号或密码）
+# 用来找出真正花时间的步骤，并评估能否改为直接调用平台接口。
+# =====================================================================
+PERF = {"on": True, "feature": ""}
+PERF_FILE = "性能记录.csv"
+API_FILE = "接口记录.jsonl"
+_PERF_LOCK = threading.Lock()
+
+
+def _diag_path(name):
+    return os.path.join(_app_dir(), name)
+
+
+def perf(step, seconds, result=""):
+    if not PERF["on"]:
+        return
+    try:
+        path = _diag_path(PERF_FILE)
+        rotate_file(path)
+        with _PERF_LOCK:
+            new = not os.path.exists(path)
+            with open(path, "a", newline="", encoding="utf-8-sig") as f:
+                w = csv.writer(f)
+                if new:
+                    w.writerow(["时间", "功能", "步骤", "秒", "结果"])
+                w.writerow([datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), PERF["feature"], step,
+                            f"{seconds:.2f}", result])
+    except Exception:
+        pass
+
+
+def timed(step):
+    """装饰器：记录函数用时到 性能记录.csv（不改变函数的行为和返回值）。"""
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            t0 = time.perf_counter()
+            result = "完成"
+            try:
+                return fn(*args, **kwargs)
+            except StopRequested:
+                result = "停止"
+                raise
+            except BaseException as e:
+                result = f"出错 {type(e).__name__}"
+                raise
+            finally:
+                perf(step, time.perf_counter() - t0, result)
+        return wrapper
+    return deco
+
+
+def save_api_records(items):
+    if not items or not PERF["on"]:
+        return
+    try:
+        path = _diag_path(API_FILE)
+        rotate_file(path)
+        with _PERF_LOCK, open(path, "a", encoding="utf-8") as f:
+            for it in items:
+                if isinstance(it, dict):
+                    it["feature"] = PERF["feature"]
+                    f.write(json.dumps(it, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
 
 
 class StopRequested(BaseException):
@@ -258,7 +332,30 @@ JS_ANY_VISIBLE = JS_VIS + "return Array.from(document.querySelectorAll(arguments
 # 忽略在线客服 / 心跳 / 埋点类请求：它们会一直挂着，旧版因此可能一直判定「等待服务器返回」直到超时。
 JS_NET_HOOK = """
 if (window.__yz) return true;
-const yz = window.__yz = {pending: 0, started: 0, done: 0, last: [], urls: []};
+const yz = window.__yz = {pending: 0, started: 0, done: 0, last: [], urls: [], api: []};
+// 接口记录：只记结构（字段名、类型、数组长度），不记任何值
+const shape = (v, d) => { d = d || 0;
+  if (v === null || v === undefined) return null;
+  if (Array.isArray(v)) return v.length ? [v.length, d < 4 ? shape(v[0], d + 1) : '...'] : [0];
+  const t = typeof v;
+  if (t === 'object') { if (d >= 4) return '{...}'; const o = {}; let k = 0;
+    for (const key in v) { if (++k > 80) { o['...'] = 1; break; } o[key] = shape(v[key], d + 1); } return o; }
+  return t === 'string' ? 's' : t === 'number' ? 'n' : t === 'boolean' ? 'b' : t; };
+const bodyShape = b => { try {
+  if (b === null || b === undefined) return null;
+  if (typeof b === 'string') { try { return shape(JSON.parse(b)); } catch (e) {
+    const o = {}; new URLSearchParams(b).forEach((v, k) => { o[k] = 's'; }); return Object.keys(o).length ? o : 'text'; } }
+  if (typeof FormData !== 'undefined' && b instanceof FormData) { const o = {}; b.forEach((v, k) => { o[k] = typeof v === 'string' ? 's' : 'file'; }); return o; }
+  if (typeof URLSearchParams !== 'undefined' && b instanceof URLSearchParams) { const o = {}; b.forEach((v, k) => { o[k] = 's'; }); return o; }
+  return typeof b; } catch (e) { return '?'; } };
+const cleanUrl = u => { try { const x = new URL(String(u), location.href); const q = [];
+  x.searchParams.forEach((v, k) => q.push(k)); return x.origin + x.pathname + (q.length ? '?' + q.join('&') : ''); }
+  catch (e) { return String(u || '').split('?')[0].slice(0, 300); } };
+const api = (m, u, st, t0, sz, ct, cd, req, res) => { if (yz.api.length >= 300) yz.api.shift();
+  yz.api.push({t: new Date(t0).toISOString(), m: m || 'GET', u: cleanUrl(u), st: st, ms: Date.now() - t0, sz: sz,
+    ct: (ct || '').slice(0, 60), file: /attachment|filename/i.test(cd || ''), req: req, res: res, page: location.pathname + location.hash.split('?')[0]}); };
+const resShape = (ct, text) => { if (!/json/i.test(ct || '') || !text || text.length > 5000000) return null;
+  try { return shape(JSON.parse(text)); } catch (e) { return null; } };
 const SKIP = /chat|kefu|customer-?service|websocket|socket\\.io|heartbeat|long-?poll|sentry|\\/track|beacon|hm\\.baidu|growingio|umeng|arms-retcode/i;
 const FILE_RE = /\\.(xlsx?|csv|zip)(\\?|$)|export|download/i, IMG_RE = /\\.(png|jpe?g|gif|svg|webp|ico)(\\?|$)/i;
 const grab = t => { try { if (typeof t !== 'string' || t.length > 200000) return;
@@ -268,37 +365,47 @@ const rec = (u, st, t0, ct, cd) => { yz.done++;
   yz.last.push({u: String(u || '').slice(0, 160), s: st, ms: Date.now() - t0, ct: (ct || '').slice(0, 60), cd: (cd || '').slice(0, 120)});
   if (yz.last.length > 30) yz.last.shift(); };
 const XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send;
-XMLHttpRequest.prototype.open = function (m, u) { this.__yzu = u; return XO.apply(this, arguments); };
-XMLHttpRequest.prototype.send = function () {
-  const t0 = Date.now(), x = this; let fin = false;
+XMLHttpRequest.prototype.open = function (m, u) { this.__yzu = u; this.__yzm = m; return XO.apply(this, arguments); };
+XMLHttpRequest.prototype.send = function (body) {
+  const t0 = Date.now(), x = this; let fin = false; const reqShape = bodyShape(body);
   if (SKIP.test(String(x.__yzu || ''))) return XS.apply(this, arguments);
   yz.pending++; yz.started++;
   x.addEventListener('loadend', () => { if (fin) return; fin = true;
     yz.pending = Math.max(0, yz.pending - 1);
     let ct = '', cd = '';
     try { ct = x.getResponseHeader('content-type') || ''; cd = x.getResponseHeader('content-disposition') || ''; } catch (e) {}
-    try { if (x.responseType === '' || x.responseType === 'text') grab(x.responseText);
-          else if (x.responseType === 'json') grab(JSON.stringify(x.response)); } catch (e) {}
-    rec(x.__yzu, x.status, t0, ct, cd); });
+    let res = null, sz = null;
+    try { if (x.responseType === '' || x.responseType === 'text') { grab(x.responseText); sz = x.responseText.length; res = resShape(ct, x.responseText); }
+          else if (x.responseType === 'json') { grab(JSON.stringify(x.response)); res = shape(x.response); }
+          else if (x.response && x.response.size !== undefined) sz = x.response.size;
+          else if (x.response && x.response.byteLength !== undefined) sz = x.response.byteLength; } catch (e) {}
+    rec(x.__yzu, x.status, t0, ct, cd);
+    try { api(x.__yzm, x.__yzu, x.status, t0, sz, ct, cd, reqShape, res); } catch (e) {} });
   return XS.apply(this, arguments);
 };
 if (window.fetch) {
   const F = window.fetch;
-  window.fetch = function (i) {
+  window.fetch = function (i, init) {
     const t0 = Date.now(), u = (i && i.url) || i;
     if (SKIP.test(String(u || ''))) return F.apply(window, arguments);
+    const m = (init && init.method) || (i && i.method) || 'GET', reqShape = bodyShape(init && init.body);
     yz.pending++; yz.started++;
     return F.apply(window, arguments).then(
       r => { yz.pending = Math.max(0, yz.pending - 1);
-             const ct = r.headers.get('content-type') || '';
-             rec(u, r.status, t0, ct, r.headers.get('content-disposition') || '');
-             if (/json|text/i.test(ct)) { try { r.clone().text().then(grab); } catch (e) {} }
+             const ct = r.headers.get('content-type') || '', cd = r.headers.get('content-disposition') || '';
+             rec(u, r.status, t0, ct, cd);
+             const len = parseInt(r.headers.get('content-length') || '', 10);
+             if (/json|text/i.test(ct)) { try { r.clone().text().then(t => { grab(t);
+               try { api(m, u, r.status, t0, t.length, ct, cd, reqShape, resShape(ct, t)); } catch (e) {} }); } catch (e) {} }
+             else { try { api(m, u, r.status, t0, isNaN(len) ? null : len, ct, cd, reqShape, null); } catch (e) {} }
              return r; },
-      e => { yz.pending = Math.max(0, yz.pending - 1); rec(u, 0, t0); throw e; });
+      e => { yz.pending = Math.max(0, yz.pending - 1); rec(u, 0, t0);
+             try { api(m, u, 0, t0, null, '', '', reqShape, null); } catch (x) {} throw e; });
   };
 }
 return true;
 """
+JS_NET_FLUSH = "const y = window.__yz; if (!y || !y.api) return []; const a = y.api; y.api = []; return a;"
 JS_NET_RESET = ("const y = window.__yz; if (!y) return false; "
                 "y.started = 0; y.done = 0; y.last = []; y.urls = []; return true;")
 JS_NET_STATE = "const y = window.__yz; return y ? {p: y.pending, s: y.started, d: y.done} : null;"
@@ -314,7 +421,18 @@ def net_hook(driver):
     return bool(_js(driver, JS_NET_HOOK, default=False))
 
 
+def net_flush(driver):
+    """把页面里攒下的接口记录写进 接口记录.jsonl。"""
+    if not PERF["on"] or driver is None:
+        return
+    try:
+        save_api_records(driver.execute_script(JS_NET_FLUSH))
+    except Exception:
+        pass                      # 诊断记录失败不影响下载
+
+
 def net_reset(driver):
+    net_flush(driver)
     _js(driver, JS_NET_RESET)
 
 
@@ -532,6 +650,7 @@ def _type_into(el, text):
     el.send_keys(text)
 
 
+@timed("切换组织")
 def select_org(driver, name):
     """右上角场选择框选中指定公司 / 场（需在该组件所在的顶层页面调用）。
     返回 True = 发生了切换；False = 本来就是它。找不到时抛出错误并列出可见的名称。"""
@@ -807,6 +926,7 @@ def allow_downloads(driver, download_dir):
     return False
 
 
+@timed("启动浏览器")
 def create_driver(download_dir):
     """创建浏览器（自动检测 Chrome / Edge）。"""
     global CURRENT_DRIVER
@@ -889,6 +1009,7 @@ def _save_home_url(url):
         pass
 
 
+@timed("打开网址")
 def open_url(driver, url, tries=3):
     """打开网址。页面加载超时不算失败（单页应用常有慢资源），停止加载后继续操作。"""
     for attempt in range(tries):
@@ -1036,6 +1157,7 @@ def _login_once(driver, username, password):
         time.sleep(0.4)
 
 
+@timed("登录")
 def login(driver, username, password):
     """登录（带自动重试）。记住登录状态时先尝试直接打开上次的首页，有效就跳过登录。"""
     if CONFIG.get("KEEP_LOGIN"):
@@ -1100,6 +1222,7 @@ def start_session(download_dir, username, password, goto):
         raise
 
 
+@timed("回首页")
 def back_to_home(driver, keep=None):
     """不重新登录，只保留一个窗口并回到首页（清掉页面上残留的弹窗、状态）。"""
     keep = close_other_windows(driver, keep)
@@ -1183,6 +1306,7 @@ def query_total(driver):
         return None
 
 
+@timed("等待查询结果")
 def wait_query_done(driver, before, t0, timeout, grace, state_fn=None,
                     err_re=r"失败|错误|异常|请选择|不能|只能|超出|超过", what="查询"):
     """判断查询何时完成：
@@ -1408,7 +1532,12 @@ def _first_sheet_xml(zf):
 
 
 def _xlsx_merges(path):
-    """第一个工作表里所有合并单元格的 (起始行, 结束行)。只扫描工作表 XML 的末尾（mergeCells 在数据后面），大文件也很快。"""
+    """第一个工作表里所有合并单元格的 (起始行, 结束行)。"""
+    import yz_xlsx
+    return yz_xlsx.merges(path)
+
+
+def _xlsx_merges_old(path):
     try:
         with zipfile.ZipFile(path) as zf:
             name = _first_sheet_xml(zf)
@@ -1426,18 +1555,28 @@ def _xlsx_merges(path):
         return []
 
 
+@timed("统计文件行数")
 def xlsx_data_rows(path):
     """统计 xlsx 第一个工作表的数据行数（去掉标题行、表头、空行）。读不了返回 None。
     表头判断：第 1 行只有一个单元格有字、下一行有多个 → 第 1 行是标题；
-    表头从标题之后开始，被合并单元格（多级表头）向下延伸到哪一行，表头就到哪一行。"""
+    表头从标题之后开始，被合并单元格（多级表头）向下延伸到哪一行，表头就到哪一行。
+    用 yz_xlsx 流式读取（结果与 openpyxl 相同，快几倍）；出错时改用原来的 openpyxl 方式。"""
     if not str(path).lower().endswith((".xlsx", ".xlsm")):
         return None
+    try:
+        import yz_xlsx
+        return yz_xlsx.data_rows(path)
+    except Exception:
+        return _xlsx_data_rows_openpyxl(path)
+
+
+def _xlsx_data_rows_openpyxl(path):
     try:
         import openpyxl
     except ImportError:
         return None
     try:
-        merges = _xlsx_merges(path)
+        merges = _xlsx_merges_old(path)
         wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
         try:
             filled = lambda r: sum(1 for v in r if v not in (None, ""))
@@ -1514,6 +1653,7 @@ class Adapter:
         self.open_session = open_session or (
             lambda u, p: start_session(self.download_dir(), u, p, self.goto))
 
+    @timed("进入功能页面")
     def enter(self, driver):
         """浏览器已登录（上一个功能刚用完）：回首页 → 切换下载目录 → 进入本功能页面，不重启浏览器。"""
         log(f"不重启浏览器，返回首页后进入「{self.title}」...")
@@ -1540,6 +1680,7 @@ def run_tasks(tasks, adapter, username=None, password=None, status_fn=None, what
         username, password = load_credentials()
     if adapter.begin:
         adapter.begin()
+    PERF["feature"] = adapter.title or what
     log(f"待下载{what}：{len(tasks)} 个")
     t_all = time.time()
     results = []
@@ -1591,7 +1732,13 @@ def run_tasks(tasks, adapter, username=None, password=None, status_fn=None, what
                         except Exception as e:
                             log(f"重新打开页面失败（{str(e)[:80]}），重启浏览器 ...")
                             dead()
-                    res = adapter.run(ensure(), task)
+                    drv = ensure()
+                    t_task = time.perf_counter()
+                    try:
+                        res = adapter.run(drv, task)
+                    finally:
+                        perf("整个任务", time.perf_counter() - t_task, name[:80])
+                        net_flush(st.get("driver"))
                     err = None
                     if res is None:
                         report(i, "empty", "无数据")

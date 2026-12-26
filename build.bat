@@ -8,7 +8,7 @@ where python >nul 2>nul
 if errorlevel 1 (
     where py >nul 2>nul
     if errorlevel 1 (
-        echo [ERROR] Python not found. Install Python 3.8+ from https://www.python.org/downloads/
+        echo [ERROR] Python not found. Install Python 3.10+ from https://www.python.org/downloads/
         echo         and tick "Add python.exe to PATH" during installation.
         pause
         exit /b 1
@@ -26,5 +26,5 @@ if errorlevel 1 (
 )
 
 echo.
-echo Done. The exe is in the "dist" folder.
+echo Done. The program is in "dist\yingzi-downloader".
 pause

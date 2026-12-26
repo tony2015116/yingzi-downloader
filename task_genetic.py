@@ -119,14 +119,8 @@ def codes_from_file(path):
     low = path.lower()
     cells = []
     if low.endswith((".xlsx", ".xlsm")):
-        import openpyxl
-        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-        try:
-            ws = wb.worksheets[0]
-            ws.reset_dimensions()
-            rows = list(ws.iter_rows(values_only=True))
-        finally:
-            wb.close()
+        import yz_xlsx
+        rows = yz_xlsx.read_rows(path)
         col = hdr = None
         for i, r in enumerate(rows[:5]):
             for j, v in enumerate(r):
@@ -886,6 +880,7 @@ def _settled_total(driver, before_total, before_sig, t0, max_wait=25):
     return last if isinstance(last, int) else None
 
 
+@core.timed("查询")
 def run_query(driver):
     b = _pane_button(driver, "查询")
     if b is None:
@@ -936,6 +931,7 @@ def export_ready(driver, total=None):
     return None, tip or "「导出」按钮一直是灰色的"
 
 
+@core.timed("等待导出文件")
 def wait_download(driver, before, timeout, total=None, dirs=None):
     """等待新文件出现；处理确认弹窗、限额提示、接口直接返回文件地址等情况。返回文件路径或 None。
     dirs：要监控的下载目录（默认 = 本功能的下载目录）。"""
@@ -1022,6 +1018,7 @@ def _close_new_windows(driver, before):
         _MAIN["handle"] = hs[0]
 
 
+@core.timed("一次导出（含查询）")
 def export_once(driver, cond):
     """按一组条件（场 / 日期 / 一批编码）查询并导出一次。
     返回 (临时文件, 条数, 页面条数)；0 条返回 None；超过上限抛 NeedSplit。"""
@@ -1148,27 +1145,29 @@ def _collect(driver, cond, work, pieces, ctx, depth=0):
 # =====================================================================
 def _header_end(path):
     """导出表格的表头占几行（标题行 + 多级表头，规则同 yz_core.xlsx_data_rows）。"""
-    import openpyxl
-    merges = core._xlsx_merges(path)
-    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    import yz_xlsx
+    return yz_xlsx.header_end(path)
+
+
+def _sheet_title(path):
+    """第一个工作表的名称（合并后的工作表沿用它）。"""
+    import zipfile
+    import yz_xlsx
     try:
-        ws = wb.worksheets[0]
-        ws.reset_dimensions()
-        head = []
-        for r in ws.iter_rows(values_only=True):
-            head.append(r)
-            if len(head) >= 2:
-                break
-    finally:
-        wb.close()
-    filled = lambda r: sum(1 for v in r if v not in (None, ""))
-    start = 2 if len(head) >= 2 and filled(head[0]) == 1 and filled(head[1]) >= 3 else 1
-    return max([b for a, b in merges if a == start] + [start])
+        with zipfile.ZipFile(path) as zf:
+            for name, sid, rid, part, is_ws in yz_xlsx._sheets(zf):
+                if is_ws:
+                    return name
+    except Exception:
+        pass
+    return None
 
 
+@core.timed("合并分段文件")
 def merge_xlsx(paths, out):
     """把几个结构相同的导出文件合并成一个：表头取第一个文件，后面的只追加数据行。返回合并后的数据行数。"""
     import openpyxl
+    import yz_xlsx
     from openpyxl.cell import WriteOnlyCell
     from openpyxl.styles import Font, PatternFill, Alignment
     from openpyxl.utils import get_column_letter
@@ -1178,13 +1177,10 @@ def merge_xlsx(paths, out):
     bold, fill = Font(bold=True), PatternFill("solid", fgColor="F2F4F7")
     for i, p in enumerate(paths):
         he = _header_end(p)
-        wb = openpyxl.load_workbook(p, read_only=True, data_only=True)
         try:
-            ws = wb.worksheets[0]
-            ws.reset_dimensions()
             if ws_out is None:
-                ws_out = wb_out.create_sheet(ws.title or "Sheet1")
-            for r_i, r in enumerate(ws.iter_rows(values_only=True), 1):
+                ws_out = wb_out.create_sheet(_sheet_title(p) or "Sheet1")
+            for r_i, r in enumerate(yz_xlsx.iter_rows(p), 1):
                 if r_i <= he:
                     if i == 0:
                         if r_i == he:
@@ -1215,8 +1211,8 @@ def merge_xlsx(paths, out):
                 if renum and r:
                     r[0] = rows                 # 「序号」各批都从 1 开始，合并后重新连续编号
                 ws_out.append(r)
-        finally:
-            wb.close()
+        except yz_xlsx.XlsxError as e:
+            raise RuntimeError(f"读取 {os.path.basename(p)} 失败：{e}") from None
     if ws_out is None:
         ws_out = wb_out.create_sheet("Sheet1")
     wb_out.save(out)

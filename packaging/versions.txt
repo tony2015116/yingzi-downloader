@@ -1,0 +1,33 @@
+# 打包进 exe 的库的版本（pip install -c packaging/versions.txt）。
+# 固定下来，发版之间运行环境不变，用户就能用小更新包；改了这里的版本，用户需要重新下载一次完整的程序。
+altgraph==0.17.5
+attrs==26.1.0
+certifi==2026.11.20
+cffi==2.1.1
+et_xmlfile==2.0.0
+h11==0.16.0
+idna==3.22
+openpyxl==3.1.5
+outcome==1.3.0.post0
+packaging==26.4
+pefile==2024.8.26
+pycparser==3.12
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pysocks==1.7.1
+python-dotenv==1.2.5
+pywin32-ctypes==0.2.3
+requests==2.34.2
+charset-normalizer==3.5.3
+selenium==4.55.0
+setuptools==84.2.1
+sniffio==1.3.1
+sortedcontainers==2.4.0
+trio==0.35.0
+trio-websocket==0.12.2
+typing_extensions==4.16.0
+urllib3==2.8.1
+webdriver-manager==4.1.2
+websocket-client==1.9.2
+wsproto==1.3.2
+xlrd==2.0.2

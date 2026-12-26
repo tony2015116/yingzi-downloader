@@ -7,11 +7,17 @@ debug/
 *设置.json
 *.log
 *下载记录.csv
+性能记录.csv*
+接口记录.jsonl*
 
 # 打包输出
 build/
 dist/
 *.spec
+!packaging/yingzi.spec
+/yingzi-downloader-*.zip
+/yingzi-downloader-setup.exe
+/update-*.zip
 
 # Python
 __pycache__/

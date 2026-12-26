@@ -355,6 +355,7 @@ def chrome_downloads(driver):
     return items
 
 
+@core.timed("等待导出文件")
 def wait_export_file(driver, before, t_click, timeout, total=None, n_handles=None):
     """点「批量下载数据」后等待文件。返回 (path, reason)；path 为 None 时 reason：
        noclick = 点击后毫无反应；nofile = 请求已返回但没收到文件；timeout = 超时"""
@@ -486,6 +487,27 @@ def _close_new_windows(driver, before):
         _MAIN["handle"] = hs[0]
 
 
+def _annotate_fast(path, farm, st, total):
+    """annotate_xlsx 的流式版本：直接改工作表 XML，不整本载入（5 万行约 1 秒，openpyxl 要半分钟）。
+    结果与下面的 openpyxl 版本相同（tests/test_xlsx.py 核对）；出错时由调用方改用 openpyxl 版本。"""
+    import yz_xlsx
+    header_end = max([b for a, b in yz_xlsx.merges(path) if a == 1] + [1])
+    targets = [i for i, r in enumerate(yz_xlsx.iter_rows(path), 1) if i > header_end and yz_xlsx.filled(r)]
+    rows = len(targets)
+    add_cols = bool(CONFIG.get("ADD_INFO_COLUMNS"))
+    info = None
+    if CONFIG.get("ADD_INFO_SHEET"):
+        info = ("下载信息",
+                [("项目", "内容"), ("场", farm), ("阶段类型", st["name"]),
+                 ("页面显示条数", total if total is not None else "未读取到"), ("文件数据行数", rows),
+                 ("下载时间", datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))],
+                {"A": 16, "B": 28})
+    yz_xlsx.append_columns(path, ["场", "阶段类型"] if add_cols else [], [farm, st["name"]] if add_cols else [],
+                           targets, widths=[16, 20] if add_cols else None, info_sheet=info)
+    return rows
+
+
+@core.timed("追加场和阶段列")
 def annotate_xlsx(path, farm, st, total):
     """表格最右侧追加「场」「阶段类型」列，新增「下载信息」工作表。返回文件数据行数（失败为 None）。"""
     if not (CONFIG.get("ADD_INFO_COLUMNS") or CONFIG.get("ADD_INFO_SHEET")):
@@ -493,6 +515,10 @@ def annotate_xlsx(path, farm, st, total):
     if not path.lower().endswith(".xlsx"):
         log(f"提示：下载的是 {os.path.splitext(path)[1]} 文件，只能写入文件名，不能在表格里追加场/阶段列")
         return None
+    try:
+        return _annotate_fast(path, farm, st, total)
+    except Exception as e:
+        log(f"提示：快速追加信息没成功（{type(e).__name__}: {str(e)[:60]}），改用完整读写方式")
     try:
         import openpyxl
     except ImportError:

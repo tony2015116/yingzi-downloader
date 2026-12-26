@@ -29,10 +29,11 @@
 
 ## 下载使用
 
-1. 到 [Releases](https://github.com/tony2015116/yingzi-downloader/releases/latest) 下载 `yingzi-downloader.exe`（直接就是程序，不用解压），放到一个固定的文件夹。文件名可以改成中文，不影响使用。
-   如果浏览器拦截 exe 下载，改下同一页面的 `yingzi-downloader-windows.zip`（里面就是这个 exe）。
-2. 双击运行。电脑上需要装有 Chrome 或 Edge 浏览器。第一次运行如果出现蓝色的「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
-3. 填入账号密码。也可以在 exe 旁边新建一个 `.env` 文本文件，写入下面两行，启动时会自动读取：
+1. 到 [Releases](https://github.com/tony2015116/yingzi-downloader/releases/latest) 下载 `yingzi-downloader-setup.exe`，双击安装，不需要管理员权限。
+   - **以前用过单个 exe 或 zip 版的**：安装时选原来的文件夹，设置、记住的登录、定时下载都会继续使用。
+   - 不想安装：下载 `yingzi-downloader-windows.zip`，解压到一个固定的文件夹，双击里面的 `影子科技数据下载器.exe`（浏览器一般不拦 zip）。
+2. 打开程序。电脑上需要装有 Chrome 或 Edge 浏览器。第一次运行如果出现蓝色的「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
+3. 填入账号密码。也可以在程序所在的文件夹里新建一个 `.env` 文本文件，写入下面两行，启动时会自动读取：
    ```
    YINGZI_USERNAME=你的账号
    YINGZI_PASSWORD=你的密码
@@ -47,6 +48,15 @@
 | `debug` | 出错截图和页面源码 |
 | `影子科技下载器设置.json` | 界面上的设置、任务列表、定时计划 |
 | `影子科技下载器.log` | 运行日志 |
+| `性能记录.csv` | 每个步骤的用时（登录、查询、等待导出、整理文件……），用来找出慢在哪里 |
+| `接口记录.jsonl` | 页面发出的网络请求：地址（不含参数值）、用时、大小，以及请求和返回的**结构**（只有字段名和类型）。不含账号、密码和任何数据内容 |
+| `更新记录.log` | 检查更新、小更新的记录 |
+
+### 更新
+
+点窗口右上角的「检查更新」：有新版本时一般只下载几百 KB 的小更新包。新版本先在后台试启动一次，通过才换上；以后它要是打不开，程序会自动退回上一个版本。只有点「检查更新」时才会访问网络。连不上 GitHub 时，可以在发布页用浏览器下载 `yingzi-downloader-update.zip`，再点「检查更新」→「从文件更新」。
+
+偶尔一个新版本换了 Python 或库的版本，小更新包装不上，程序会提示下载一次完整的安装程序。
 
 ### 下载或运行时提示「不安全 / 病毒」
 
@@ -55,7 +65,7 @@
 - **Edge**：下载栏里点「…」→「保留」→「显示更多」→「仍然保留」。
 - **Chrome**：下载记录里点「保留」/「仍然下载」。
 - **Windows Defender 直接删除了文件**：在「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」里找到它，选「允许」；或把程序所在文件夹加入「排除项」。也可以到 [Microsoft 误报提交页面](https://www.microsoft.com/en-us/wdsi/filesubmission) 提交 exe，审核通过后其他电脑就不再误报。
-- 实在下载不了 exe，就下 zip 版。
+- 实在下载不了安装程序，就下 zip 版。
 
 `.env`、`browser_profile` 里有账号信息，发给别人时请删掉。
 
@@ -75,31 +85,45 @@
 
 加 `--headless` 为后台运行。完整说明见 `app_gui.py` 文件开头。
 
+维护用：`--selftest --out 文件夹`（自检，结果写到 selftest.txt）、`--update 更新包.zip`（用小更新包更新）。
+
 ## 从源码运行和打包
 
-需要 Python 3.8 或以上（Windows）。
+需要 Python 3.10 或以上（Windows）。
 
 ```bat
-pip install -r requirements.txt
+pip install -c packaging/versions.txt -r requirements.txt
 python app_gui.py          :: 直接运行
-build.bat                  :: 打包成 dist\影子科技数据下载器.exe
+python -m pytest           :: 测试（需要 pip install pytest）
+build.bat                  :: 打包：dist\yingzi-downloader\ 文件夹 + 小更新包；build.bat --setup 再做安装程序
 ```
 
-`build.py` 的选项：`--onedir`（文件夹版，启动更快、杀毒软件误报更少）、`--console`（带控制台窗口，排查问题用）、`--no-install`（跳过安装依赖）。
+打包分两部分：`packaging/yingzi.spec` 打出 Python 和各种库（运行环境），`packaging/make_app.py` 把程序代码放进 `app\<版本>\` 并打出小更新包。库的版本固定在 `packaging/versions.txt`：只改程序代码时运行环境不变，用户可以用小更新；改了这些版本，用户需要重新下载一次完整的程序。
 
 ### 发布新版本
 
-把 `VERSION` 文件里的版本号改大（如 `1.0.1`），连同代码一起推送到 main。GitHub Actions 会在 Windows 上自动打包，并以 `v1.0.1` 把 `yingzi-downloader.exe` 直接发布到 Releases（不再是 zip）。
+把 `yz_version.py` 里的版本号改大（如 `1.1.1`），连同代码一起推送到 main。GitHub Actions 会在 Windows 上测试、打包、自检、试装安装程序和小更新，然后以 `v1.1.1` 发布到 Releases：
 
-- 版本号没改时，推送到 main 只打包、不发布；exe 在 Actions 运行结果的 Artifacts 里下载（下载到的也是 exe 本身），可用来先试一试。
-- 也可以推送 `v` 开头的标签来发布，例如 `git tag v1.0.1 && git push origin v1.0.1`。
+| 文件 | 给谁用 |
+|---|---|
+| `yingzi-downloader-setup.exe` | 新用户、换了运行环境的版本：完整安装 |
+| `yingzi-downloader-windows.zip` | 不想安装的：解压即用 |
+| `yingzi-downloader-update.zip` | 已安装的用户点「检查更新」时自动下载 |
+
+- 版本号没改时，推送到 main 只测试和打包、不发布；拉取请求（PR）也会测试和打包。打包结果在 Actions 运行页面的 Artifacts 里下载。
+- 也可以推送 `v` 开头的标签来发布，例如 `git tag v1.1.1 && git push origin v1.1.1`。
+- 构建时检查体积上限（zip 32 MB、安装程序 24 MB、小更新包 2 MB），程序悄悄变大会直接失败。
 
 ## 代码结构
 
 | 文件 | 作用 |
 |---|---|
 | `app_gui.py` | 统一界面（Tkinter），程序入口 |
-| `yz_core.py` | 公共部分：浏览器、登录、等待与点击、网络请求监控、下载监控、任务重试 |
+| `yz_core.py` | 公共部分：浏览器、登录、等待与点击、网络请求监控、下载监控、任务重试、性能和接口记录 |
+| `yz_xlsx.py` | 快速读取 / 修改导出的 xlsx（结果与 openpyxl 相同，快几倍；读不了时自动改用 openpyxl） |
+| `yz_update.py` | 检查更新、安装小更新包 |
+| `yz_selftest.py` | 自检（`--selftest`） |
+| `yz_version.py` | 版本号 |
 | `task_report.py` | 母猪综合查询 |
 | `task_transfer.py` | 猪只转移 |
 | `task_sowfile.py` | 母猪档案 |
@@ -108,4 +132,6 @@ build.bat                  :: 打包成 dist\影子科技数据下载器.exe
 | `task_pedigree.py` | 系谱查询 |
 | `schedule_plan.py` | 定时下载（Windows 计划任务） |
 | `ui_icons.py` | 界面图标 |
-| `build.py` / `build.bat` | PyInstaller 打包脚本 |
+| `build.py` / `build.bat` | 本地打包（步骤与 GitHub Actions 相同） |
+| `packaging/` | 打包配置：`yingzi.spec`、`yingzi_app.py`（exe 入口，选版本）、`make_app.py`、`setup.iss`（安装程序）、`try_update.py`、`versions.txt` |
+| `tests/` | 测试：xlsx 读写与 openpyxl 逐格核对、小更新 |

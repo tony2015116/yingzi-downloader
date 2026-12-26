@@ -33,6 +33,7 @@ import sys
 import json
 import time
 import queue
+import tempfile
 import threading
 import datetime
 import traceback
@@ -298,8 +299,9 @@ class TabBar(ttk.Frame):
 
 
 class App:
-    def __init__(self, root):
+    def __init__(self, root, selftest=False):
         self.root = root
+        self.selftest = selftest                    # 自检时只搭界面，不处理命令行、不弹窗、不改计划任务
         self.msg_q = queue.Queue()
         self.worker = None
         self.running = False
@@ -345,10 +347,110 @@ class App:
             self._append_log("日志文件超过 5 MB，旧日志已改名为「影子科技下载器.log.1」")
         if cleaned:
             self._append_log(f"已清理 debug 文件夹里 {cleaned} 个过期的出错截图 / 页面文件（保留 30 天内）")
+        if selftest:
+            return
         self._handle_cli()
         self.root.after(400, self._check_dir_on_start)
+        if not self.exit_when_done:
+            self.root.after(1500, self._refresh_windows_task)
         self._pump()
         root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _refresh_windows_task(self):
+        """换了程序位置（例如装到新文件夹、从单个 exe 换成安装版）后，让 Windows 计划任务指向现在这个程序。"""
+        if not getattr(sys, "frozen", False) or self.sched.get("mode") != "windows":
+            return
+
+        def work():
+            try:
+                if sp.windows_task_exists():
+                    ok, msg = sp.register_windows_task(self.sched)
+                    if not ok:
+                        self.msg_q.put(("log", f"提示：更新 Windows 计划任务的程序位置失败：{msg}"))
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---------------------------------------------------------------- 检查更新
+    def _check_update(self):
+        import webbrowser
+        import yz_update as up
+        btn = getattr(self, "update_btn", None)
+
+        def busy(on, text=""):
+            if btn is not None:
+                btn.configure(state="disabled" if on else "normal")
+            if text:
+                self.status_var.set(text)
+
+        def bg(fn, done):
+            box = {}
+
+            def work():
+                try:
+                    box["ok"] = fn()
+                except Exception as e:
+                    box["err"] = e
+            t = threading.Thread(target=work, daemon=True)
+            t.start()
+
+            def poll():
+                if t.is_alive():
+                    self.root.after(200, poll)
+                else:
+                    done(box.get("ok"), box.get("err"))
+            poll()
+
+        def from_file():
+            path = filedialog.askopenfilename(title="选择更新包", filetypes=[("更新包", "*.zip")], parent=self.root)
+            if path:
+                busy(True, "正在检查更新包，大约需要半分钟 ...")
+                bg(lambda: up.install(up.Path(path), up.app_root(), up.runtime()), installed)
+
+        def failed(err):
+            busy(False, "没有更新")
+            if isinstance(err, up.NeedsFullProgram):
+                if messagebox.askyesno("需要完整的程序", f"{err}\n\n现在打开发布页下载吗？", parent=self.root):
+                    webbrowser.open(up.LATEST)
+                return
+            ans = messagebox.askyesnocancel(
+                "没有更新", f"{err}\n\n「是」= 从已下载的更新包文件更新\n「否」= 打开发布页", parent=self.root)
+            if ans is True:
+                from_file()
+            elif ans is False:
+                webbrowser.open(up.LATEST)
+
+        def installed(version, err):
+            if err is not None:
+                return failed(err)
+            busy(False, f"已更新到 {version}，重新打开程序后生效")
+            up.note(f"已更新到 {version}。")
+            messagebox.showinfo("更新完成", f"已更新到 {version}。\n关闭程序再打开就会使用新版本。", parent=self.root)
+
+        def found(rel, err):
+            if err is not None:
+                return failed(err)
+            if not up.is_newer(rel):
+                busy(False, f"已是最新版本 {up.__version__}")
+                messagebox.showinfo("检查更新", f"已是最新版本（{up.__version__}）。", parent=self.root)
+                return
+            if not rel.url:
+                busy(False)
+                if messagebox.askyesno("发现新版本", f"有新版本 {rel.version}，需要下载完整的安装程序。\n现在打开发布页吗？",
+                                       parent=self.root):
+                    webbrowser.open(up.LATEST)
+                return
+            size = f"（约 {rel.size / 1024:.0f} KB）" if rel.size else ""
+            if not messagebox.askyesno("发现新版本", f"有新版本 {rel.version}，现在用的是 {up.__version__}。\n"
+                                       f"下载小更新包{size}并更新吗？", parent=self.root):
+                busy(False)
+                return
+            busy(True, f"正在下载并检查 {rel.version}，大约需要半分钟 ...")
+            folder = tempfile.mkdtemp()
+            bg(lambda: up.install(up.download(rel, up.Path(folder)), up.app_root(), up.runtime()), installed)
+
+        busy(True, "正在检查有没有新版本 ...")
+        bg(up.latest, found)
 
     def px(self, n):
         return int(n * self.scale)
@@ -658,6 +760,10 @@ class App:
         zl.bind("<Button-1>", lambda e: self._set_zoom(1.0))
         ttk.Button(zm, text="＋", style="Zoom.TButton", command=lambda: self._zoom_step(1)).pack(side="left")
         ttk.Button(zm, text="最适窗口", style="Page.TButton", command=self._best_fit).pack(side="left", padx=(8, 0))
+        import yz_update
+        if yz_update.app_root():                   # 安装版 / 文件夹版才能小更新；源码运行用 git pull
+            self.update_btn = ttk.Button(zm, text="检查更新", style="Page.TButton", command=self._check_update)
+            self.update_btn.pack(side="left", padx=(8, 0))
 
     def _build_ui(self):
         self.root.rowconfigure(1, weight=1)
@@ -3117,6 +3223,15 @@ class App:
 
 
 def main():
+    args = sys.argv[1:]
+    if "--selftest" in args:                       # 打包后自检 / 小更新安装前试启动
+        i = args.index("--out") + 1 if "--out" in args else 0
+        import yz_selftest
+        return yz_selftest.run(args[i] if 0 < i < len(args) else os.getcwd())
+    if "--update" in args:                         # 用小更新包更新：--update 文件.zip
+        i = args.index("--update") + 1
+        import yz_update
+        return yz_update.update_from_file(args[i]) if i < len(args) else 2
     if os.name == "nt":
         try:
             import ctypes
@@ -3129,4 +3244,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
