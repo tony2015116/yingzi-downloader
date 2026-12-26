@@ -14,6 +14,7 @@ import csv
 import time
 import shutil
 import zipfile
+import urllib.parse
 import datetime
 import functools
 import json
@@ -364,19 +365,37 @@ const grab = t => { try { if (typeof t !== 'string' || t.length > 200000) return
 const rec = (u, st, t0, ct, cd) => { yz.done++;
   yz.last.push({u: String(u || '').slice(0, 160), s: st, ms: Date.now() - t0, ct: (ct || '').slice(0, 60), cd: (cd || '').slice(0, 120)});
   if (yz.last.length > 30) yz.last.shift(); };
-const XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send;
-XMLHttpRequest.prototype.open = function (m, u) { this.__yzu = u; this.__yzm = m; return XO.apply(this, arguments); };
+// 接口模式用：每类请求最近一次的写法（地址、方法、请求头、请求体）和每个 JSON 接口最近一次的返回。
+// 只放在页面内存里，不写磁盘、不传给 Python（请求头里有登录凭据）；页面刷新就没有了。
+yz.tpl = {}; yz.bodies = {};
+const norm = u => { try { const x = new URL(String(u), location.href);
+  return x.origin + x.pathname.replace(/\\/\\d{6,}(?=\\/|$)/g, '/{id}'); } catch (e) { return String(u || '').split('?')[0]; } };
+const keep = (o, k, v) => { delete o[k]; o[k] = v; const ks = Object.keys(o); if (ks.length > 60) delete o[ks[0]]; };
+const plainHeaders = h => { const o = {}; try { if (!h) return o;
+  if (typeof Headers !== 'undefined' && h instanceof Headers) h.forEach((v, k) => { o[k] = v; });
+  else if (Array.isArray(h)) h.forEach(p => { o[p[0]] = p[1]; }); else Object.assign(o, h); } catch (e) {} return o; };
+const saveTpl = (m, u, h, wc, body) => { try { keep(yz.tpl, norm(u), {m: (m || 'GET').toUpperCase(),
+  u: new URL(String(u), location.href).href, h: h, wc: !!wc,
+  b: typeof body === 'string' && body.length < 2000000 ? body : null}); } catch (e) {} };
+const saveBody = (u, ct, text, obj) => { try { if (obj === undefined) { if (!/json/i.test(ct || '') || !text || text.length > 3000000) return;
+  obj = JSON.parse(text); } if (obj && typeof obj === 'object') keep(yz.bodies, norm(u), obj); } catch (e) {} };
+const XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send, XH = XMLHttpRequest.prototype.setRequestHeader;
+XMLHttpRequest.prototype.open = function (m, u) { this.__yzu = u; this.__yzm = m; this.__yzh = {}; return XO.apply(this, arguments); };
+XMLHttpRequest.prototype.setRequestHeader = function (k, v) { try { (this.__yzh = this.__yzh || {})[k] = v; } catch (e) {}
+  return XH.apply(this, arguments); };
 XMLHttpRequest.prototype.send = function (body) {
   const t0 = Date.now(), x = this; let fin = false; const reqShape = bodyShape(body);
   if (SKIP.test(String(x.__yzu || ''))) return XS.apply(this, arguments);
+  saveTpl(x.__yzm, x.__yzu, Object.assign({}, x.__yzh || {}), x.withCredentials, body);
   yz.pending++; yz.started++;
   x.addEventListener('loadend', () => { if (fin) return; fin = true;
     yz.pending = Math.max(0, yz.pending - 1);
     let ct = '', cd = '';
     try { ct = x.getResponseHeader('content-type') || ''; cd = x.getResponseHeader('content-disposition') || ''; } catch (e) {}
     let res = null, sz = null;
-    try { if (x.responseType === '' || x.responseType === 'text') { grab(x.responseText); sz = x.responseText.length; res = resShape(ct, x.responseText); }
-          else if (x.responseType === 'json') { grab(JSON.stringify(x.response)); res = shape(x.response); }
+    try { if (x.responseType === '' || x.responseType === 'text') { grab(x.responseText); sz = x.responseText.length; res = resShape(ct, x.responseText);
+            saveBody(x.__yzu, ct, x.responseText); }
+          else if (x.responseType === 'json') { grab(JSON.stringify(x.response)); res = shape(x.response); saveBody(x.__yzu, ct, null, x.response); }
           else if (x.response && x.response.size !== undefined) sz = x.response.size;
           else if (x.response && x.response.byteLength !== undefined) sz = x.response.byteLength; } catch (e) {}
     rec(x.__yzu, x.status, t0, ct, cd);
@@ -389,13 +408,15 @@ if (window.fetch) {
     const t0 = Date.now(), u = (i && i.url) || i;
     if (SKIP.test(String(u || ''))) return F.apply(window, arguments);
     const m = (init && init.method) || (i && i.method) || 'GET', reqShape = bodyShape(init && init.body);
+    if (!(init && init.__yz)) saveTpl(m, u, plainHeaders((init && init.headers) || (i && i.headers)),
+      (init && init.credentials) === 'include', init && init.body);
     yz.pending++; yz.started++;
     return F.apply(window, arguments).then(
       r => { yz.pending = Math.max(0, yz.pending - 1);
              const ct = r.headers.get('content-type') || '', cd = r.headers.get('content-disposition') || '';
              rec(u, r.status, t0, ct, cd);
              const len = parseInt(r.headers.get('content-length') || '', 10);
-             if (/json|text/i.test(ct)) { try { r.clone().text().then(t => { grab(t);
+             if (/json|text/i.test(ct)) { try { r.clone().text().then(t => { grab(t); saveBody(u, ct, t);
                try { api(m, u, r.status, t0, t.length, ct, cd, reqShape, resShape(ct, t)); } catch (e) {} }); } catch (e) {} }
              else { try { api(m, u, r.status, t0, isNaN(len) ? null : len, ct, cd, reqShape, null); } catch (e) {} }
              return r; },
@@ -442,6 +463,90 @@ def net_state(driver):
 
 def net_pick(driver, which="slowest"):
     return _js(driver, JS_NET_PICK, which)
+
+
+# =====================================================================
+# 接口模式：照着页面自己发过的请求，改一两个参数再发（在页面里发，登录凭据不离开页面）
+# =====================================================================
+JS_API_TEMPLATES = """
+const y = window.__yz; if (!y || !y.tpl) return {};
+const out = {}; for (const k in y.tpl) { const t = y.tpl[k]; out[k] = {m: t.m, u: t.u, b: t.b}; }
+return out;
+"""
+JS_API_BODY = """
+const y = window.__yz; if (!y || !y.bodies) return null;
+const ks = Object.keys(y.bodies).filter(k => k.endsWith(arguments[0]));
+return ks.length ? y.bodies[ks[ks.length - 1]] : null;
+"""
+JS_API_FETCH = """
+const done = arguments[arguments.length - 1];
+const key = arguments[0], jobs = arguments[1], conc = Math.max(1, arguments[2] | 0);
+const y = window.__yz, t = y && y.tpl && y.tpl[key];
+if (!t) { done({err: 'no-template'}); return; }
+const b64 = buf => { const a = new Uint8Array(buf); let s = '';
+  for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); };
+const one = async j => {
+  const r = await window.fetch(j.url, {__yz: 1, method: j.m || t.m, headers: Object.assign({}, t.h, j.h || {}),
+    credentials: t.wc ? 'include' : 'same-origin', body: j.body === undefined ? (t.m === 'GET' ? undefined : t.b) : j.body});
+  const ct = r.headers.get('content-type') || '';
+  if (j.json) { const tx = await r.text(); let o = null; try { o = JSON.parse(tx); } catch (e) {}
+    return {st: r.status, ok: r.ok, json: o, text: o ? null : tx.slice(0, 300)}; }
+  if (!r.ok) return {st: r.status, err: 'HTTP ' + r.status};
+  if (/json|text\\/(plain|html)/i.test(ct)) { const tx = await r.text(); return {st: r.status, err: tx.slice(0, 300)}; }
+  const buf = await r.arrayBuffer();
+  return {st: r.status, ct: ct, n: buf.byteLength, b64: b64(buf), cd: r.headers.get('content-disposition') || ''}; };
+const out = new Array(jobs.length); let next = 0;
+const worker = async () => { while (next < jobs.length) { const i = next++;
+  try { out[i] = await one(jobs[i]); } catch (e) { out[i] = {err: String(e).slice(0, 300)}; } } };
+Promise.all(Array.from({length: Math.min(conc, jobs.length)}, worker)).then(() => done(out), e => done({err: String(e)}));
+"""
+
+
+def api_templates(driver):
+    """页面发过的请求：{规范化地址: {"m": 方法, "u": 完整地址, "b": 请求体}}（不含请求头）。"""
+    return _js(driver, JS_API_TEMPLATES, default={}) or {}
+
+
+def api_body(driver, path_suffix):
+    """地址以 path_suffix 结尾的 JSON 接口最近一次的返回（页面内存里的那份）。"""
+    return _js(driver, JS_API_BODY, path_suffix, default=None)
+
+
+def api_fetch(driver, key, jobs, concurrency=4, timeout=180):
+    """照着模板 key 发一批请求（并发 concurrency 个），返回与 jobs 一一对应的结果：
+    文件：{"st", "ct", "n", "b64", "cd"}；JSON（job 里 json=True）：{"st", "ok", "json"}；失败：{"err"}。
+    模板不在了（页面刷新过）返回 None。"""
+    if not jobs:
+        return []
+    try:
+        driver.set_script_timeout(timeout)
+        res = driver.execute_async_script(JS_API_FETCH, key, jobs, concurrency)
+    except TimeoutException:
+        raise RuntimeError(f"接口请求 {timeout} 秒没有返回")
+    except WebDriverException as e:
+        _raise_if_dead(e)
+        raise RuntimeError(f"接口请求出错：{str(e)[:120]}")
+    if isinstance(res, dict) and res.get("err") == "no-template":
+        return None
+    if not isinstance(res, list) or len(res) != len(jobs):
+        raise RuntimeError(f"接口请求返回不正常：{str(res)[:120]}")
+    return res
+
+
+def excel_ok(path):
+    """文件是能读出内容的 Excel（接口下载的文件先确认再用）。"""
+    try:
+        low = path.lower()
+        if low.endswith((".xlsx", ".xlsm")):
+            import yz_xlsx
+            return any(yz_xlsx.filled(r) for r in yz_xlsx.iter_rows(path))
+        if low.endswith(".xls"):
+            import xlrd
+            sh = xlrd.open_workbook(path).sheet_by_index(0)
+            return sh.nrows > 0
+        return os.path.getsize(path) > 0
+    except Exception:
+        return False
 
 
 def net_dump(driver):
@@ -1083,6 +1188,7 @@ def _login_form_visible(driver):
     return any(e.is_displayed() for e in driver.find_elements(By.ID, "username"))
 
 
+@timed("填写并提交登录（到离开登录页）")
 def _login_once(driver, username, password):
     wait_loading_done(driver, 10)
     if not (_fill_input(driver, "username", username) and _fill_input(driver, "password", password)):
@@ -1160,25 +1266,41 @@ def _login_once(driver, username, password):
 @timed("登录")
 def login(driver, username, password):
     """登录（带自动重试）。记住登录状态时先尝试直接打开上次的首页，有效就跳过登录。"""
+    on_form = False
     if CONFIG.get("KEEP_LOGIN"):
         home = _load_home_url()
         if home:
             log("尝试使用已保存的登录状态 ...")
             open_url(driver, home)
-            if wait_until(lambda: _at_home(driver), 12):
+            t0 = time.time()
+            # 已进入系统 → 跳过登录；跳回了登录页 → 立刻在这一页登录（不再等满 12 秒、也不再重开登录页）
+            state = wait_until(lambda: "home" if _at_home(driver)
+                               else ("form" if _login_form_visible(driver) else None), 12)
+            perf("检查保存的登录状态", time.time() - t0, state or "超时")
+            if state == "home":
                 log("登录状态有效，跳过登录")
                 SESSION["home_url"] = driver.current_url
                 dismiss_guide(driver)
                 return
-            log("登录状态已失效，重新登录")
+            try:
+                where = urllib.parse.urlsplit(driver.current_url)
+                where = (where.path + ("#" + where.fragment.split("?")[0] if where.fragment else ""))[:80]
+            except Exception:
+                where = "?"
+            log("登录状态已失效（" + ("跳回了登录页" if state == "form" else f"12 秒内没有进入系统，停在 {where}")
+                + "），重新登录")
+            on_form = state == "form"
 
     last = None
     for attempt in range(1, CONFIG["LOGIN_ATTEMPTS"] + 1):
         try:
-            log("打开登录页 ..." if attempt == 1 else f"第 {attempt} 次尝试登录 ...")
-            open_url(driver, CONFIG["BASE_URL"])
-            state = wait_until(lambda: "form" if _login_form_visible(driver)
-                               else ("in" if _at_home(driver) else None), CONFIG["TIMEOUT"])
+            if attempt == 1 and on_form:
+                state = "form"
+            else:
+                log("打开登录页 ..." if attempt == 1 else f"第 {attempt} 次尝试登录 ...")
+                open_url(driver, CONFIG["BASE_URL"])
+                state = wait_until(lambda: "form" if _login_form_visible(driver)
+                                   else ("in" if _at_home(driver) else None), CONFIG["TIMEOUT"])
             if state is None:
                 raise RuntimeError("登录页加载超时")
             if state == "form":
@@ -1200,7 +1322,9 @@ def login(driver, username, password):
         raise RuntimeError(f"连续 {CONFIG['LOGIN_ATTEMPTS']} 次登录失败：{last}")
 
     handle_new_window(driver)
-    wait_until(lambda: _at_home(driver), 20)     # 等首页菜单出现，后续导航更稳
+    t0 = time.time()
+    ok = wait_until(lambda: _at_home(driver), 20)     # 等首页菜单出现，后续导航更稳
+    perf("登录后等首页菜单", time.time() - t0, "完成" if ok else "超时")
     dismiss_guide(driver)
     if _at_home(driver):
         SESSION["home_url"] = driver.current_url
@@ -1645,11 +1769,12 @@ class Adapter:
        download_dir() -> str        该功能的下载目录
        title                        功能名称（日志用）
        open_session(u, p)           （可选）启动浏览器 + 登录 + 进入页面；默认 = start_session(...) + goto
-       begin()                      （可选）每次运行开始时调用"""
+       begin()                      （可选）每次运行开始时调用
+       plan(tasks)                  （可选）运行开始时告诉功能这次要跑哪些任务（接口模式用来提前提交）"""
 
-    def __init__(self, goto, run, reload, name, download_dir, title="", open_session=None, begin=None):
+    def __init__(self, goto, run, reload, name, download_dir, title="", open_session=None, begin=None, plan=None):
         self.goto, self.run, self.reload, self.name = goto, run, reload, name
-        self.download_dir, self.title, self.begin = download_dir, title, begin
+        self.download_dir, self.title, self.begin, self.plan = download_dir, title, begin, plan
         self.open_session = open_session or (
             lambda u, p: start_session(self.download_dir(), u, p, self.goto))
 
@@ -1680,6 +1805,11 @@ def run_tasks(tasks, adapter, username=None, password=None, status_fn=None, what
         username, password = load_credentials()
     if adapter.begin:
         adapter.begin()
+    if getattr(adapter, "plan", None):
+        try:
+            adapter.plan(list(tasks))
+        except Exception as e:
+            log(f"提示：准备接口模式时出错（不影响下载）：{e}")
     PERF["feature"] = adapter.title or what
     log(f"待下载{what}：{len(tasks)} 个")
     t_all = time.time()

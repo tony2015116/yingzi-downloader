@@ -680,12 +680,13 @@ class App:
         have_cred = bool(self.user_var.get().strip() and self.pwd_var.get().strip())
         self._card_apply["settings"](saved.get("settings", have_cred))
         self._card_apply["add"](saved.get("add", False))
-        for v in (self.user_var, self.dir_var, self.headless_var, self.keep_login_var, self.folder_mode_var):
+        for v in (self.user_var, self.dir_var, self.headless_var, self.keep_login_var, self.folder_mode_var, self.api_var):
             v.trace_add("write", lambda *a: self._update_settings_summary())
         self._update_settings_summary()
 
     def _update_settings_summary(self):
-        flags = [n for n, v in (("后台运行", self.headless_var), ("记住登录", self.keep_login_var)) if v.get()]
+        flags = [n for n, v in (("后台运行", self.headless_var), ("记住登录", self.keep_login_var),
+                                ("接口加速", self.api_var)) if v.get()]
         flags.append(FOLDER_MODES[self._folder_mode()][0])
         self.settings_summary.set(f"账号 {self.user_var.get().strip() or '（未填）'}  ·  保存到 "
                                   f"{self.dir_var.get().strip() or default_root()}"
@@ -812,6 +813,7 @@ class App:
         self.dir_var = tk.StringVar(value=self.settings.get("download_dir") or default_root())
         self.headless_var = tk.BooleanVar(value=bool(self.settings.get("headless", False)))
         self.keep_login_var = tk.BooleanVar(value=bool(self.settings.get("keep_login", True)))
+        self.api_var = tk.BooleanVar(value=bool(self.settings.get("api_mode", True)))
         mode = self.settings.get("folder_mode")
         if mode not in FOLDER_MODES:                       # 旧版设置只有「按年 / 月分文件夹」开关
             mode = "full" if self.settings.get("date_folders", True) else "kind"
@@ -862,6 +864,9 @@ class App:
         c_hl.pack(side="left")
         c_kl = ttk.Checkbutton(opts, text="记住登录状态", variable=self.keep_login_var)
         c_kl.pack(side="left", padx=(22, 0))
+        # 接口加速：猪只转移、母猪综合查询第一份在页面上导出并核对，其余直接调用平台的导出接口
+        c_api = ttk.Checkbutton(opts, text="接口加速", variable=self.api_var)
+        c_api.pack(side="left", padx=(22, 0))
         ttk.Label(opts, text="保存方式").pack(side="left", padx=(22, 6))
         c_dd = ttk.Combobox(opts, textvariable=self.folder_mode_var, state="readonly", width=20,
                             values=[v[0] for v in FOLDER_MODES.values()])
@@ -872,7 +877,7 @@ class App:
         self.folder_mode_var.trace_add("write", lambda *a: self.folder_hint.configure(
             text=FOLDER_MODES[self._folder_mode()][1]))
         self.folder_hint.configure(text=FOLDER_MODES[self._folder_mode()][1])
-        self.lock_widgets += [e_user, self.pwd_entry, e_dir, b_dir, b_def, c_hl, c_kl, c_dd]
+        self.lock_widgets += [e_user, self.pwd_entry, e_dir, b_dir, b_def, c_hl, c_kl, c_api, c_dd]
 
     # ---------------------------------------------------------------- 母猪综合查询
     def _tab_report(self, nb):
@@ -2250,6 +2255,7 @@ class App:
             "report_refresh_months": self._apply_refresh_months() if hasattr(self, "r_recent") else 1,
             "headless": bool(self.headless_var.get()),
             "keep_login": bool(self.keep_login_var.get()),
+            "api_mode": bool(self.api_var.get()),
             "folder_mode": self._folder_mode(),
             "date_folders": self._folder_mode() == "full",
             "sash_ratio": self._sash_ratio(),
@@ -2613,6 +2619,11 @@ class App:
             KINDS[kind][1].CONFIG["DOWNLOAD_DIR"] = self._kind_dir(root_dir, kind)
 
         core.CONFIG["KEEP_LOGIN"] = bool(self.keep_login_var.get())
+        core.CONFIG["API_MODE"] = bool(self.api_var.get())
+        for mod in (tr, rp):                    # 这两个功能有自己的默认值，跟随界面开关
+            maps = getattr(mod.CONFIG, "maps", None)
+            if maps and maps[0] is not core.CONFIG:
+                maps[0]["API_MODE"] = bool(self.api_var.get())
         self._apply_folder_config()
         core.HEADLESS = bool(self.headless_var.get())
         core.STOP_EVENT = threading.Event()
