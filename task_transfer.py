@@ -1097,6 +1097,7 @@ def _files():
     return list_files(_dirs())
 
 
+@core.timed("等待导出文件")
 def wait_download(driver, before, timeout, idle_fail=None):
     """等待新文件出现。idle_fail：多少秒内既无文件也无网络/下载动静就返回 None（交给上层重点「导出」）。"""
     t0 = time.time()
@@ -1199,6 +1200,7 @@ def _find_dl_any_context(driver):
     return None
 
 
+@core.timed("一张单据（详情→导出）")
 def download_detail(driver, btn):
     """点一行的「详情」→ 弹窗里点「导出」→ 返回下载到的文件路径。"""
     before_files = _files()
@@ -1453,6 +1455,7 @@ class RecordIndex:
                 time.sleep(1)
         log(f"  警告：{INDEX_NAME} 写入失败（文件被占用），本条记录会在下次写入时补上")
 
+    @core.timed("生成汇总表")
     def build_summary(self, folder):
         """汇总 xlsx：①转移记录（每张单一行）②档案明细（每个导出文件的明细行前加上所属转移单的信息）。"""
         try:
@@ -1503,16 +1506,22 @@ class RecordIndex:
         return out
 
 
+def _xlsx_rows_padded(path):
+    """所有行补齐到同一宽度（原来 openpyxl 只读模式按文件自报的范围给出等长的行）。
+    平台导出的文件自报范围常常只有 A1，原来因此只读到第一格、这类文件在汇总表里被跳过；现在按实际内容读。"""
+    import yz_xlsx
+    rows = yz_xlsx.read_rows(path)
+    width = max((len(r) for r in rows), default=0)
+    return [tuple(r) + (None,) * (width - len(r)) for r in rows]
+
+
 def _read_table(path):
     """读取导出文件的第一个表：表头 = 第一行至少 3 个非空单元格的行。"""
     rows = []
     try:
         ext = os.path.splitext(path)[1].lower()
         if ext in (".xlsx", ".xlsm"):
-            import openpyxl
-            wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-            rows = [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
-            wb.close()
+            rows = [list(r) for r in _xlsx_rows_padded(path)]
         elif ext == ".xls":
             import xlrd
             sh = xlrd.open_workbook(path).sheet_by_index(0)

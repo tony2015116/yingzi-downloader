@@ -782,6 +782,7 @@ def export_msg(driver):
     return _js(driver, JS_ALL_FRAMES_TEXT, MSG_CSS, default="") or ""
 
 
+@core.timed("点导出")
 def click_export(driver, timeout):
     def find():
         for b in driver.find_elements(
@@ -797,6 +798,7 @@ def click_export(driver, timeout):
     return True
 
 
+@core.timed("等待导出文件")
 def wait_download(driver, before, timeout, total=None, pre_msg=""):
     """等待新的 xlsx 出现。前 15 秒顺带处理确认弹窗；检测到下载中的临时文件自动延长等待；
     导出请求结束后 EXPORT_NO_FILE_WAIT 秒内既没文件也没新的网络活动，提前判定失败。"""
@@ -916,6 +918,7 @@ def _settled_total(driver, before_total, before_sig, t0, max_wait=25):
     return last
 
 
+@core.timed("一段（查询+导出）")
 def download_iteration(driver, group, known_total=None):
     """known_total：已经确定的条数（分段合计没超上限、改为整段重导时传入）——不再因条数或提示拆分。"""
     name = group["name"]

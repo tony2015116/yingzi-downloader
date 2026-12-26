@@ -350,6 +350,7 @@ def _dirs():
     return watch_dirs(CONFIG["DOWNLOAD_DIR"])
 
 
+@core.timed("一次查询导出")
 def export_once(driver, farm, status, codes):
     """返回 (临时文件, 条数, 页面条数)；查不到返回 None。"""
     ensure_page(driver)
@@ -445,14 +446,11 @@ def found_codes(path):
     """导出文件里出现的本猪国标编码（大写）。读不出返回 None。"""
     if not str(path).lower().endswith((".xlsx", ".xlsm")):
         return None
-    import openpyxl
+    import yz_xlsx
     he = gn._header_end(path)
-    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    try:
-        ws = wb.worksheets[0]
-        ws.reset_dimensions()
+    if True:
         col, out = None, set()
-        for i, r in enumerate(ws.iter_rows(values_only=True), 1):
+        for i, r in enumerate(yz_xlsx.iter_rows(path), 1):
             if i <= he:
                 c = _code_column(r)
                 if c is not None:
@@ -463,13 +461,13 @@ def found_codes(path):
             if col < len(r) and r[col] not in (None, ""):
                 out.add(str(r[col]).strip().upper())
         return out
-    finally:
-        wb.close()
 
 
+@core.timed("合并各次导出")
 def merge_with_source(pieces, out):
     """合并各次导出：表头取第一个文件，末尾加「查询场」「查询状态」两列；序号重新编号。返回数据行数。"""
     import openpyxl
+    import yz_xlsx
     from openpyxl.cell import WriteOnlyCell
     from openpyxl.styles import Font, PatternFill, Alignment
     from openpyxl.utils import get_column_letter
@@ -479,13 +477,10 @@ def merge_with_source(pieces, out):
     bold, fill = Font(bold=True), PatternFill("solid", fgColor="F2F4F7")
     for i, p in enumerate(pieces):
         he = gn._header_end(p["path"])
-        wb = openpyxl.load_workbook(p["path"], read_only=True, data_only=True)
         try:
-            ws = wb.worksheets[0]
-            ws.reset_dimensions()
             if ws_out is None:
-                ws_out = wb_out.create_sheet(ws.title or "系谱")
-            for r_i, r in enumerate(ws.iter_rows(values_only=True), 1):
+                ws_out = wb_out.create_sheet(gn._sheet_title(p["path"]) or "系谱")
+            for r_i, r in enumerate(yz_xlsx.iter_rows(p["path"]), 1):
                 r = list(r)
                 if r_i <= he:
                     if i == 0:
@@ -516,8 +511,8 @@ def merge_with_source(pieces, out):
                     r[0] = rows
                 r = (r + [None] * max(0, (width or 0) - len(r)))[:max(width or len(r), len(r))]
                 ws_out.append(r + [p["farm"], p["status"]])
-        finally:
-            wb.close()
+        except yz_xlsx.XlsxError as e:
+            raise RuntimeError(f"读取 {os.path.basename(p['path'])} 失败：{e}") from None
     if ws_out is None:
         ws_out = wb_out.create_sheet("系谱")
     wb_out.save(out)

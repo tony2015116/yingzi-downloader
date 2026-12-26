@@ -199,6 +199,7 @@ def _dirs():
     return watch_dirs(CONFIG["DOWNLOAD_DIR"])
 
 
+@core.timed("导出一批编码")
 def export_batch(driver, codes):
     """返回 (临时文件, 条数, 页面条数)；0 条返回 None。"""
     ensure_page(driver)

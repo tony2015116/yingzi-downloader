@@ -1,8 +1,9 @@
-name: 打包 Windows exe
+name: 打包 Windows 程序
 
 # 什么时候运行：
-#   · 推送到 main：打包；如果 VERSION 里的版本还没发布过，自动发布到 Releases（标签 v+版本号）
+#   · 推送到 main：测试 + 打包；yz_version.py 里的版本还没发布过时，自动发布到 Releases（标签 v+版本号）
 #   · 推送 v* 标签：打包并发布该标签
+#   · 拉取请求（PR）：测试 + 打包，不发布（Actions 页面可下载打包结果试用）
 #   · 在 Actions 页面手动运行：同「推送到 main」
 # 只改 README 等说明文件时不运行。
 on:
@@ -10,13 +11,26 @@ on:
     branches: [main]
     tags: ["v*"]
     paths-ignore: ["**.md", ".gitignore", ".gitattributes"]
+  pull_request:
+    paths-ignore: ["**.md", ".gitignore", ".gitattributes"]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -c packaging/versions.txt -r requirements.txt pytest
+      - run: python -m pytest -q
+
+  windows:
+    needs: tests
     runs-on: windows-latest
     env:
       PYTHONUTF8: "1"
@@ -27,54 +41,125 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.12.10"   # 属于运行环境：改了它，用户需要重新下载一次完整的程序
 
       - name: 确定版本
         id: ver
         shell: pwsh
         run: |
-          if ("${{ github.ref_type }}" -eq "tag") {
-            $tag = "${{ github.ref_name }}"
-          } else {
-            $tag = "v" + (Get-Content VERSION -Raw).Trim()
+          $version = python -c "import yz_version; print(yz_version.__version__)"
+          if ("${{ github.ref_type }}" -eq "tag") { $tag = "${{ github.ref_name }}" } else { $tag = "v$version" }
+          $publish = $false
+          if ("${{ github.event_name }}" -ne "pull_request") {
+            gh release view $tag --repo ${{ github.repository }} *> $null
+            $publish = ($LASTEXITCODE -ne 0)
           }
-          gh release view $tag --repo ${{ github.repository }} *> $null
-          $publish = ($LASTEXITCODE -ne 0)
+          "version=$version" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "publish=$($publish.ToString().ToLower())" >> $env:GITHUB_OUTPUT
           Write-Host "版本 $tag，需要发布：$publish"
           exit 0
 
-      - name: 安装依赖
-        run: python -m pip install -U pip -r requirements.txt
+      - name: 安装依赖（版本固定在 packaging/versions.txt）
+        run: python -m pip install -U pip; python -m pip install -c packaging/versions.txt -r requirements.txt pytest
 
-      # 自己编译 PyInstaller 的启动器（bootloader）。
-      # 官方预编译的启动器所有人共用，也被大量恶意软件用过，杀毒软件和浏览器常把它当病毒；
-      # 自己编译出来的与众不同，误报明显减少。runner 自带 VS 编译器。
+      # 自己编译 PyInstaller 的启动器：官方预编译的启动器所有人共用，也被恶意软件用过，常被误报
       - name: 编译 PyInstaller 启动器
         env:
           PYINSTALLER_COMPILE_BOOTLOADER: "1"
-        run: python -m pip install --force-reinstall --no-deps --no-binary pyinstaller "pyinstaller>=6.0"
+        run: python -m pip install --force-reinstall --no-deps --no-binary pyinstaller -c packaging/versions.txt pyinstaller
 
-      - name: 打包
-        run: python build.py --no-install
+      - run: python -m pytest -q
 
-      # 直接发布 exe，不再压缩成 zip。
-      # 文件名用英文：GitHub 会把附件名里的中文替换掉；下载后改不改名都能正常运行。
-      - name: 准备 exe
+      - name: 打包（运行环境 + 程序代码 + 小更新包）
         shell: pwsh
         run: |
-          Copy-Item "dist/影子科技数据下载器.exe" "yingzi-downloader.exe"
-          # 备用：zip 版。浏览器拦截 exe 下载时可以改下 zip（浏览器一般不拦 zip）
-          Compress-Archive -Path yingzi-downloader.exe -DestinationPath yingzi-downloader-windows.zip
-          Get-Item yingzi-downloader.exe, yingzi-downloader-windows.zip
-          Get-FileHash yingzi-downloader.exe -Algorithm SHA256
+          pyinstaller --noconfirm packaging/yingzi.spec
+          if ($LASTEXITCODE) { exit 1 }
+          python packaging/make_app.py
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item README.md, .env.example dist/yingzi-downloader/
 
-      # upload-artifact v7 + archive: false：Actions 页面里下载到的也是 exe 本身，不是 zip
-      - uses: actions/upload-artifact@v7
+      - name: 自检
+        shell: pwsh
+        run: |
+          $p = Start-Process -Wait -PassThru -FilePath "dist/yingzi-downloader/影子科技数据下载器.exe" -ArgumentList "--selftest", "--out", "selftest"
+          Get-Content selftest/selftest.txt -Encoding utf8 | ForEach-Object { Write-Output "::notice title=selftest::$_" }
+          if ($p.ExitCode -ne 0) { Write-Output "::error title=selftest::exit code $($p.ExitCode)"; exit 1 }
+
+      - name: 不该有的东西不在包里
+        shell: pwsh
+        run: |
+          $bad = Get-ChildItem dist/yingzi-downloader -Recurse | Where-Object {
+            $_.FullName -match "selenium[\\/]webdriver[\\/]common[\\/](linux|macos)" -or $_.FullName -match "[\\/]devtools[\\/]v\d+" -or
+            $_.Name -in "numpy", "pandas", "matplotlib", "PIL" }
+          if ($bad) { Write-Output "::error::不该打包进去：$($bad.FullName -join ', ')"; exit 1 }
+          if (-not (Get-ChildItem dist/yingzi-downloader -Recurse -Filter selenium-manager.exe)) { Write-Output "::error::缺少 Windows 版 selenium-manager"; exit 1 }
+
+      - name: 小更新：坏的版本装不上、好的装得上、坏了能退回
+        shell: pwsh
+        run: |
+          Copy-Item -Recurse dist/yingzi-downloader update-test
+          python packaging/try_update.py update-test yingzi-downloader-update.zip
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: 上一版的用户能不能用这次的小更新
+        shell: pwsh
+        run: |
+          # 不能用不算错（换了运行环境就需要完整安装一次），但要知道
+          $last = (gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name).TrimStart("v")
+          if (-not $last -or [version]$last -ge [version]"${{ steps.ver.outputs.version }}") { Write-Output "没有更旧的版本"; exit 0 }
+          gh release download "v$last" --pattern yingzi-downloader-windows.zip --dir last-release
+          if ($LASTEXITCODE) { Write-Output "::notice title=update::v$last 没有可下载的 zip"; exit 0 }
+          Expand-Archive last-release/yingzi-downloader-windows.zip last-release
+          $exe = "last-release/yingzi-downloader/影子科技数据下载器.exe"
+          if (-not (Test-Path $exe)) { Write-Output "::notice title=update::v$last 还不是文件夹版，用户需要安装一次完整的程序"; exit 0 }
+          $p = Start-Process -Wait -PassThru -FilePath $exe -ArgumentList "--update", "$PWD\yingzi-downloader-update.zip"
+          $level = if ($p.ExitCode -eq 0) { "notice" } else { "warning" }
+          Write-Output "::$level title=小更新::v$last -> ${{ steps.ver.outputs.version }}，退出代码 $($p.ExitCode)"
+          exit 0
+
+      - name: 安装程序
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          & $iscc /Q "/DVersion=${{ steps.ver.outputs.version }}" packaging\setup.iss
+          if ($LASTEXITCODE) { exit 1 }
+          # 装在旧版本上面：旧的库删掉，用户的设置保留，程序能用
+          New-Item -ItemType Directory -Force setup-test/_internal | Out-Null
+          Set-Content setup-test/_internal/old.txt "old"
+          Set-Content setup-test/影子科技下载器设置.json "{}"
+          $p = Start-Process -Wait -PassThru -FilePath ./yingzi-downloader-setup.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$PWD\setup-test"
+          if ($p.ExitCode -ne 0) { Write-Output "::error title=setup::exit code $($p.ExitCode)"; exit 1 }
+          if (Test-Path setup-test/_internal/old.txt) { Write-Output "::error title=setup::旧文件没有删掉"; exit 1 }
+          if (-not (Test-Path setup-test/影子科技下载器设置.json)) { Write-Output "::error title=setup::用户设置被删了"; exit 1 }
+          $p = Start-Process -Wait -PassThru -FilePath "setup-test/影子科技数据下载器.exe" -ArgumentList "--selftest", "--out", "setup-out"
+          Get-Content setup-out/selftest.txt -Encoding utf8 | ForEach-Object { Write-Output "::notice title=setup::$_" }
+          if ($p.ExitCode -ne 0) { exit 1 }
+          $p = Start-Process -Wait -PassThru -FilePath setup-test/unins000.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES"
+          if ($p.ExitCode -ne 0) { Write-Output "::error title=setup::卸载失败"; exit 1 }
+
+      - name: zip 与体积上限
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/yingzi-downloader -DestinationPath yingzi-downloader-windows.zip
+          # 上限：程序悄悄变大时构建直接失败
+          $limits = @{ "yingzi-downloader-windows.zip" = 32; "yingzi-downloader-setup.exe" = 24; "yingzi-downloader-update.zip" = 2 }
+          foreach ($file in $limits.Keys) {
+            $size = (Get-Item $file).Length / 1MB
+            Write-Output "::notice title=体积::$file $([math]::Round($size, 2)) MB"
+            if ($size -gt $limits[$file]) { Write-Output "::error title=体积::$file 超过 $($limits[$file]) MB"; exit 1 }
+          }
+          Get-FileHash yingzi-downloader-setup.exe -Algorithm SHA256 | ForEach-Object { Write-Output "::notice title=SHA256::$($_.Hash)" }
+
+      - uses: actions/upload-artifact@v4
         with:
-          path: yingzi-downloader.exe
-          archive: false
+          name: yingzi-downloader-windows
+          path: |
+            yingzi-downloader-setup.exe
+            yingzi-downloader-windows.zip
+            yingzi-downloader-update.zip
 
       - name: 发布到 Releases
         if: steps.ver.outputs.publish == 'true'
@@ -84,6 +169,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: ${{ steps.ver.outputs.tag }}
           files: |
-            yingzi-downloader.exe
+            yingzi-downloader-setup.exe
             yingzi-downloader-windows.zip
+            yingzi-downloader-update.zip
           generate_release_notes: true
