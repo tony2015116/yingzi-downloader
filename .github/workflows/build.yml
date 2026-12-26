@@ -145,7 +145,7 @@ jobs:
         run: |
           Compress-Archive -Path dist/yingzi-downloader -DestinationPath yingzi-downloader-windows.zip
           # 上限：程序悄悄变大时构建直接失败
-          $limits = @{ "yingzi-downloader-windows.zip" = 32; "yingzi-downloader-setup.exe" = 24; "yingzi-downloader-update.zip" = 2 }
+          $limits = @{ "yingzi-downloader-windows.zip" = 48; "yingzi-downloader-setup.exe" = 36; "yingzi-downloader-update.zip" = 2 }
           foreach ($file in $limits.Keys) {
             $size = (Get-Item $file).Length / 1MB
             Write-Output "::notice title=体积::$file $([math]::Round($size, 2)) MB"

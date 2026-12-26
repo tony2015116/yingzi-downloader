@@ -48,9 +48,15 @@ a = Analysis(
     # 程序模块写在这里，是为了让 PyInstaller 找到它们用到的库；模块本身在下面去掉，放到 app/<版本>/ 里
     hiddenimports=[*APP_MODULES, *standard, *collect_submodules("selenium.webdriver.chrome"),
                    *collect_submodules("selenium.webdriver.edge"), *collect_submodules("selenium.webdriver.chromium"),
-                   *collect_submodules("webdriver_manager"), "openpyxl", "openpyxl.cell._writer", "xlrd"],
+                   *collect_submodules("webdriver_manager"), "openpyxl", "openpyxl.cell._writer", "xlrd",
+                   # 数据处理（fpf）用到的库：pandas / numpy / calamine
+                   *[f"fpf.{p.stem}" for p in sorted((root / "fpf").glob("*.py")) if p.stem != "__init__"],
+                   "python_calamine", "pandas", "numpy"],
     datas=selenium_datas,
-    excludes=["IPython", "jupyter", "notebook", "pytest", "numpy", "pandas", "matplotlib", "scipy", "PIL",
+    # 体积：不要测试代码、画图、Fortran 编译工具等用不到的部分
+    excludes=["IPython", "jupyter", "notebook", "pytest", "matplotlib", "scipy", "PIL", "jinja2", "pyarrow",
+              "numexpr", "bottleneck", "sqlalchemy", "openpyxl.tests", "pandas.tests", "pandas.plotting._matplotlib",
+              "numpy.tests", "numpy.f2py", "numpy.distutils", "numpy.testing.tests", "numpy._pyinstaller",
               "PyQt5", "PyQt6", "PySide2", "PySide6", *UNUSED],
     noarchive=True,          # 单个文件：安装程序压缩得比 PyInstaller 更好
 )
