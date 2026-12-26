@@ -92,7 +92,7 @@ jobs:
         run: |
           $bad = Get-ChildItem dist/yingzi-downloader -Recurse | Where-Object {
             $_.FullName -match "selenium[\\/]webdriver[\\/]common[\\/](linux|macos)" -or $_.FullName -match "[\\/]devtools[\\/]v\d+" -or
-            $_.Name -in "numpy", "pandas", "matplotlib", "PIL" }
+            $_.Name -in "matplotlib", "PIL", "f2py" -or $_.FullName -match "[\\/]pandas[\\/]tests([\\/]|$)" }
           if ($bad) { Write-Output "::error::不该打包进去：$($bad.FullName -join ', ')"; exit 1 }
           if (-not (Get-ChildItem dist/yingzi-downloader -Recurse -Filter selenium-manager.exe)) { Write-Output "::error::缺少 Windows 版 selenium-manager"; exit 1 }
 
