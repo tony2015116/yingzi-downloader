@@ -100,8 +100,11 @@ def run(out):
         app = app_gui.App(root, selftest=True)
         root.update()
         title = root.title()
+        icon = app_gui.set_icon(root)
         root.destroy()
-        return f"{title}，{len(app_gui.KINDS)} 个功能"
+        if not icon:
+            raise RuntimeError("窗口图标文件缺失或无法读取")
+        return f"{title}，{len(app_gui.KINDS)} 个功能，有图标"
 
     step("导入程序模块", imports)
     step("运行环境", runtime)

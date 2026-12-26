@@ -638,25 +638,63 @@ def set_farm(driver, value):
             return ""
         save_debug(driver, "未找到场选择框")
         raise RuntimeError("未找到页面右上角的场选择框")
+    want = _norm(value.split("/")[-1])
+    if value not in KEEP_FARM:
+        # 刚进页面时，平台会稍后把场设成默认场（实测在我们选好之后又改回「信宜场」）。先等它设完。
+        ctl = _wait_farm_settled(driver, ctl)
     cur = _ctl_text(driver, ctl)
-    if value in KEEP_FARM or _norm(cur) == _norm(value.split("/")[-1]):
+    if value in KEEP_FARM or _norm(cur) == want:
         log(f"  {FARM_FIELD} = {cur or '（未选）'}")
         return cur
-    net_reset(driver)
-    if _is_farm_widget(driver, ctl):
-        _choose_farm_widget(driver, ctl, value)
-    else:
-        _choose_option(driver, ctl, FARM_FIELD, value)
-    # 切换场后页面会重新加载数据，等它稳定
-    time.sleep(0.5)
-    wait_until(lambda: not (net_state(driver) or {}).get("p") and not spinning(driver), 30, poll=0.3)
-    wait_until(lambda: _js(driver, JS_HAS_FORM, default=False), 15)
-    _FIELD_CACHE.clear()
-    ctl = _farm_ctl(driver, 5)
-    cur = _ctl_text(driver, ctl) if ctl is not None else ""
-    if cur and _norm(cur) != _norm(value.split("/")[-1]):
-        raise RuntimeError(f"场选择框当前为「{cur}」，不是「{value}」（切换未生效）")
-    return cur or value
+    for attempt in range(1, 4):
+        net_reset(driver)
+        if _is_farm_widget(driver, ctl):
+            _choose_farm_widget(driver, ctl, value)
+        else:
+            _choose_option(driver, ctl, FARM_FIELD, value)
+        # 切换场后页面会重新加载数据，等它稳定
+        time.sleep(0.5)
+        wait_until(lambda: not (net_state(driver) or {}).get("p") and not spinning(driver), 30, poll=0.3)
+        wait_until(lambda: _js(driver, JS_HAS_FORM, default=False), 15)
+        _FIELD_CACHE.clear()
+        ctl = _farm_ctl(driver, 5)
+        if ctl is None:
+            raise RuntimeError("切换场后找不到页面右上角的场选择框")
+        # 再看 1.5 秒：没被页面改回去、也不是空的，才算切换成功
+        cur = _ctl_text(driver, ctl)
+        if _norm(cur) == want:
+            time.sleep(1.5)
+            ctl = _farm_ctl(driver, 5) or ctl
+            cur = _ctl_text(driver, ctl)
+            if _norm(cur) == want:
+                return cur
+        else:
+            cur = wait_until(lambda: _ctl_text(driver, _farm_ctl(driver, 1) or ctl) or None, 5, poll=0.3) or ""
+            if _norm(cur) == want:
+                return cur
+        if attempt < 3:
+            log(f"  场选择框显示「{cur or '（空）'}」，不是「{value}」，在本页重新选择（第 {attempt + 1} 次）")
+    raise RuntimeError(f"场选择框当前为「{cur or '（空）'}」，不是「{value}」（切换未生效）")
+
+
+def _wait_farm_settled(driver, ctl, timeout=12):
+    """等页面请求结束、场选择框里的场名连续 1 秒不变（且不为空）。返回最新的选择框。"""
+    t0 = time.time()
+    core.wait_net_idle(driver, 10)
+    last, since = None, time.time()
+    while time.time() - t0 < timeout:
+        check_stop()
+        c = _farm_ctl(driver, 1) or ctl
+        t = _ctl_text(driver, c)
+        if t != last:
+            last, since, ctl = t, time.time(), c
+        elif t and time.time() - since >= 1.0:
+            break
+        time.sleep(0.25)
+    waited = time.time() - t0
+    if waited >= 3:
+        log(f"  等页面加载默认场（{waited:.0f} 秒，当前「{last or '空'}」）")
+    return ctl
 
 
 def read_options(driver, label, max_scroll=60):

@@ -20,6 +20,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\影子科技数据下载器.exe
+SetupIconFile=icon.ico
 CloseApplications=yes
 Compression=lzma2/ultra64
 SolidCompression=yes

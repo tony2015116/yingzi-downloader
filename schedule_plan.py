@@ -25,7 +25,7 @@ RULES = ["昨天", "近7天（截至昨天）", "本月（截至昨天）", "上
 MISS_WINDOW = datetime.timedelta(hours=6)   # 到点时程序在忙 / 刚打开：6 小时内补跑，超过就等下一次
 
 DEFAULT = {"mode": "off", "freq": "daily", "weekday": 0, "monthday": 1, "time": "07:30",
-           "rule": "昨天", "templates": [], "last_run": ""}
+           "rule": "昨天", "templates": [], "last_run": "", "account": ""}
 
 
 def normalize(sched):

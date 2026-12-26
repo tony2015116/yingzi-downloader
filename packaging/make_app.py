@@ -28,6 +28,8 @@ APP_MODULES = ["app_gui", "yz_core", "yz_xlsx", "yz_update", "yz_selftest", "yz_
 NAME = "yingzi-downloader"
 EXE_NAME = "影子科技数据下载器"
 UPDATE_ZIP = "yingzi-downloader-update.zip"
+# 程序代码旁边的其他文件（窗口图标）：跟着小更新包走
+APP_FILES = ["icon.ico", "icon.png"]
 
 
 def version():
@@ -74,6 +76,8 @@ def make_app(dist, update):
     folder.mkdir(parents=True)
     for m in APP_MODULES:
         shutil.copy2(ROOT / f"{m}.py", folder / f"{m}.py")
+    for name in APP_FILES:
+        shutil.copy2(ROOT / name, folder / name)
     if not compileall.compile_dir(folder, quiet=1, stripdir=str(folder), legacy=False,
                                   invalidation_mode=PycInvalidationMode.UNCHECKED_HASH):
         raise SystemExit("编译失败")
