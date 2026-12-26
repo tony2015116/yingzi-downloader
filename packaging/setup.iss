@@ -100,8 +100,8 @@ Type: filesandordirs; Name: "{app}\app"
 Source: "dist\yingzi-downloader\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{userprograms}\影子科技数据下载器"; Filename: "{app}\影子科技数据下载器.exe"
-Name: "{userdesktop}\影子科技数据下载器"; Filename: "{app}\影子科技数据下载器.exe"; Tasks: desktopicon
+Name: "{userprograms}\影子科技数据下载器"; Filename: "{app}\影子科技数据下载器.exe"; AppUserModelID: "tony2015116.YingziDownloader"
+Name: "{userdesktop}\影子科技数据下载器"; Filename: "{app}\影子科技数据下载器.exe"; AppUserModelID: "tony2015116.YingziDownloader"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\影子科技数据下载器.exe"; Description: "打开影子科技数据下载器"; Flags: nowait postinstall skipifsilent

@@ -241,6 +241,9 @@ def _result_info(info):
     return str(info or ""), "", None
 
 
+APP_USER_MODEL_ID = "tony2015116.YingziDownloader"   # 与安装程序里快捷方式的 AppUserModelID 一致
+
+
 def set_icon(root):
     """窗口和所有对话框的图标。图标文件放在程序代码旁边，小更新也会带上。"""
     folder = os.path.dirname(os.path.abspath(__file__))
@@ -498,6 +501,8 @@ class App:
         for w in ("TLabel", "TButton", "TCheckbutton", "TRadiobutton", "TEntry", "TCombobox", "TSpinbox",
                   "TLabelframe.Label", "TNotebook.Tab"):
             style.configure(w, font=F(9))
+        # 标签之间留出空隙：系统主题默认几乎没有内边距，六个功能挤在一起分不清
+        style.configure("TNotebook.Tab", padding=(16, 5))
         # 原来的样式名都保留（界面代码在用），只是不再改颜色
         style.configure("Hint.TLabel", foreground=C["muted"])
         style.configure("Page.TLabel")
@@ -3234,6 +3239,12 @@ def main():
         try:
             import ctypes
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+        try:
+            # 有了自己的应用 ID，任务栏才显示窗口图标；否则显示 exe 自带的图标（小更新不会换 exe）
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
         except Exception:
             pass
     root = tk.Tk()
