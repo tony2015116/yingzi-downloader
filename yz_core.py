@@ -916,6 +916,54 @@ def env_value(key):
     return ""
 
 
+# ---------------------------------------------------------------------
+# 保存的密码：Windows 数据保护（DPAPI）加密，只有本机、当前 Windows 用户能解开（与 tidyppt-station 相同）。
+# ---------------------------------------------------------------------
+def password_store_available():
+    return os.name == "nt"
+
+
+def _dpapi(data, protect):
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf = ctypes.create_string_buffer(data, len(data))
+    blob_in = Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = Blob()
+    crypt32, kernel32 = ctypes.windll.crypt32, ctypes.windll.kernel32
+    fn = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+    if not fn(ctypes.byref(blob_in), None, None, None, None, 0x1, ctypes.byref(blob_out)):
+        raise OSError("Windows 无法加密或解密保存的密码")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        kernel32.LocalFree(blob_out.pbData)
+
+
+def encrypt_password(pwd):
+    """加密后的密码（base64 文本，可写进设置文件）。不能加密时返回空字符串（不保存密码）。"""
+    if not pwd or not password_store_available():
+        return ""
+    import base64
+    try:
+        return base64.b64encode(_dpapi(pwd.encode("utf-8"), True)).decode("ascii")
+    except OSError:
+        return ""
+
+
+def decrypt_password(blob):
+    if not blob or not password_store_available():
+        return ""
+    import base64
+    try:
+        return _dpapi(base64.b64decode(blob), False).decode("utf-8")
+    except (OSError, ValueError):
+        return ""
+
+
 def load_credentials():
     """从环境变量读取账号密码；缺省时读取 exe/脚本同目录的 .env 文件。"""
     user = os.environ.get("YINGZI_USERNAME", "").strip()
@@ -1003,6 +1051,15 @@ def _profile_root():
     return CONFIG.get("PROFILE_DIR") or os.path.join(_app_dir(), "browser_profile")
 
 
+def _account_root():
+    """记住的登录状态按账号分开放：换账号时不会用上一个账号的登录状态下载。"""
+    acct = (CONFIG.get("ACCOUNT") or "").strip()
+    if not acct:
+        return _profile_root()
+    import hashlib
+    return os.path.join(_profile_root(), "acct_" + hashlib.sha1(acct.encode("utf-8")).hexdigest()[:12])
+
+
 def _launch_once(kind, binary, download_dir, user_agent, profile):
     options = _build_options(kind, binary, download_dir, user_agent, profile)
     cls = ChromeDriver if kind == "chrome" else EdgeDriver
@@ -1024,7 +1081,7 @@ def _launch_once(kind, binary, download_dir, user_agent, profile):
 def _launch(kind, binary, download_dir, user_agent=None):
     profile = None
     if CONFIG.get("KEEP_LOGIN"):
-        profile = os.path.join(_profile_root(), kind)
+        profile = os.path.join(_account_root(), kind)
         try:
             os.makedirs(profile, exist_ok=True)
         except OSError:
@@ -1223,7 +1280,7 @@ def _url_shape(url):
 
 
 def _home_url_file():
-    return os.path.join(_profile_root(), "home_url.txt")
+    return os.path.join(_account_root(), "home_url.txt")
 
 
 def _load_home_url():
@@ -1236,7 +1293,7 @@ def _load_home_url():
 
 def _save_home_url(url):
     try:
-        os.makedirs(_profile_root(), exist_ok=True)
+        os.makedirs(_account_root(), exist_ok=True)
         with open(_home_url_file(), "w", encoding="utf-8") as f:
             f.write(url)
     except OSError:
@@ -1474,6 +1531,7 @@ def login(driver, username, password):
 def start_session(download_dir, username, password, goto):
     """启动浏览器 → 登录 → goto(driver) 进入目标页面。中途出错会关掉浏览器再抛出（旧版会残留后台 Chrome）。"""
     SESSION["home_url"] = None
+    CONFIG["ACCOUNT"] = username
     driver = create_driver(download_dir)
     try:
         login(driver, username, password)

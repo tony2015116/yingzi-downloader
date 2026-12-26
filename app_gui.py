@@ -241,6 +241,20 @@ def _result_info(info):
     return str(info or ""), "", None
 
 
+def set_icon(root):
+    """窗口和所有对话框的图标。图标文件放在程序代码旁边，小更新也会带上。"""
+    folder = os.path.dirname(os.path.abspath(__file__))
+    try:
+        if root.tk.call("tk", "windowingsystem") == "win32":
+            root.iconbitmap(default=os.path.join(folder, "icon.ico"))     # Windows 自己挑合适的尺寸
+        else:
+            root._icon = tk.PhotoImage(master=root, file=os.path.join(folder, "icon.png"))
+            root.iconphoto(True, root._icon)
+    except tk.TclError:                                                   # 没有图标也能用
+        return False
+    return True
+
+
 class TabBar(ttk.Notebook):
     """系统原生的标签页（与 tidyppt-station 一致）。保留 index_current()，界面代码不用改。"""
 
@@ -293,6 +307,7 @@ class App:
             self.lists[st] = list(saved.get(st) or sw.CONFIG["FARMS"])
 
         root.title(APP_TITLE)
+        set_icon(root)
         root.withdraw()                     # 先隐藏：界面搭好、尺寸算好再一次性显示，避免启动时闪烁 / 跳动
         self._init_style()
         self._build_ui()
@@ -670,7 +685,7 @@ class App:
 
     def _build_settings(self, outer):
         self.settings_summary = tk.StringVar()
-        card, head, f = self._card(outer, "账号与设置", "所有功能共用；账号密码也可写在程序目录的 .env 中",
+        card, head, f = self._card(outer, "账号与设置", "所有功能共用；可以保存多个账号，密码加密保存在本机",
                                    collapse_key="settings", summary_var=self.settings_summary)
         card.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         f.columnconfigure(1, weight=1)
@@ -686,14 +701,25 @@ class App:
             mode = "full" if self.settings.get("date_folders", True) else "kind"
         self.folder_mode_var = tk.StringVar(value=FOLDER_MODES[mode][0])
 
+        self.accounts = [a for a in (self.settings.get("accounts") or [])
+                         if isinstance(a, dict) and str(a.get("user") or "").strip()]
         ttk.Label(f, text="账号").grid(row=0, column=0, sticky="w", padx=(0, 10), pady=4)
-        e_user = ttk.Entry(f, textvariable=self.user_var)
-        e_user.grid(row=0, column=1, sticky="ew", pady=4)
+        self.user_cb = ttk.Combobox(f, textvariable=self.user_var, height=15, postcommand=self._fill_accounts)
+        self.user_cb.grid(row=0, column=1, sticky="ew", pady=4)
+        self.user_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_account(self.user_var.get()))
+        self.user_cb.bind("<FocusOut>", lambda e: self._pick_account(self.user_var.get(), only_if_empty=True))
         ttk.Label(f, text="密码").grid(row=0, column=2, sticky="w", padx=(20, 10), pady=4)
         self.pwd_entry = ttk.Entry(f, textvariable=self.pwd_var, show="•")
         self.pwd_entry.grid(row=0, column=3, sticky="ew", pady=4)
-        self.pwd_btn = ttk.Button(f, text="显示", width=6, command=self._toggle_pwd)
-        self.pwd_btn.grid(row=0, column=4, sticky="e", padx=(8, 0), pady=4)
+        acc = ttk.Frame(f)
+        acc.grid(row=0, column=4, sticky="e", padx=(8, 0), pady=4)
+        self.pwd_btn = ttk.Button(acc, text="显示", width=6, command=self._toggle_pwd)
+        self.pwd_btn.pack(side="left")
+        b_save = ttk.Button(acc, text="保存账号", command=self._save_account)
+        b_save.pack(side="left", padx=(6, 0))
+        b_del = ttk.Button(acc, text="删除账号", command=self._delete_account)
+        b_del.pack(side="left", padx=(6, 0))
+        self.lock_widgets += [self.user_cb, self.pwd_entry, b_save, b_del]
 
         ttk.Label(f, text="保存到").grid(row=1, column=0, sticky="w", padx=(0, 10), pady=4)
         row = ttk.Frame(f)
@@ -744,7 +770,7 @@ class App:
         self.folder_mode_var.trace_add("write", lambda *a: self.folder_hint.configure(
             text=FOLDER_MODES[self._folder_mode()][1]))
         self.folder_hint.configure(text=FOLDER_MODES[self._folder_mode()][1])
-        self.lock_widgets += [e_user, self.pwd_entry, e_dir, b_dir, b_def, c_hl, c_kl, c_api, c_dd]
+        self.lock_widgets += [e_dir, b_dir, b_def, c_hl, c_kl, c_api, c_dd]
 
     # ---------------------------------------------------------------- 母猪综合查询
     def _tab_report(self, nb):
@@ -2121,6 +2147,9 @@ class App:
             tab = 0
         self.settings.update({
             "download_dir": self.dir_var.get().strip(),
+            "accounts": list(getattr(self, "accounts", [])),
+            "account_last": self.user_var.get().strip() if self._account(self.user_var.get())
+            else self.settings.get("account_last", ""),
             "fav_dirs": list(self.fav_dirs),
             "report_refresh_months": self._apply_refresh_months() if hasattr(self, "r_recent") else 1,
             "headless": bool(self.headless_var.get()),
@@ -2157,12 +2186,80 @@ class App:
             pass
 
     def _prefill_credentials(self):
+        """启动时填账号：上次用的已保存账号 → .env / 环境变量 → 第一个已保存的账号。"""
+        last = str(self.settings.get("account_last") or "").strip()
+        if last and self._account(last) and self._pick_account(last):
+            return
         try:
             u, p = core.load_credentials()
             self.user_var.set(u)
             self.pwd_var.set(p)
+            return
         except (SystemExit, Exception):
             pass
+        for a in self.accounts:
+            if self._pick_account(a["user"]):
+                return
+        if last:
+            self.user_var.set(last)
+
+    # ---------------------------------------------------------------- 多个账号
+    def _account(self, user):
+        user = (user or "").strip()
+        return next((a for a in self.accounts if a.get("user") == user), None)
+
+    def _fill_accounts(self):
+        self.user_cb.configure(values=[a["user"] for a in self.accounts])
+
+    def _pick_account(self, user, only_if_empty=False):
+        """选中一个已保存的账号：填上它的密码。返回是否填上了密码。"""
+        a = self._account(user)
+        if a is None or (only_if_empty and self.pwd_var.get()):
+            return False
+        pwd = core.decrypt_password(a.get("pwd") or "")
+        self.user_var.set(a["user"])
+        if pwd:
+            self.pwd_var.set(pwd)
+            return True
+        if not only_if_empty:
+            self.pwd_var.set("")
+        return False
+
+    def _save_account(self):
+        user, pwd = self.user_var.get().strip(), self.pwd_var.get()
+        if not user:
+            messagebox.showwarning("没有保存", "请先填写账号", parent=self.root)
+            return
+        blob = core.encrypt_password(pwd) if pwd else ""
+        a = self._account(user)
+        if a is None:
+            self.accounts.append({"user": user, "pwd": blob})
+        else:
+            a["pwd"] = blob
+        self.settings["account_last"] = user
+        self._save_settings()
+        if pwd and not blob:
+            msg = f"已保存账号「{user}」。这台电脑不能加密保存密码，密码没有保存，每次需要重新填写。"
+        elif not pwd:
+            msg = f"已保存账号「{user}」（没有填密码，所以没有保存密码）。"
+        else:
+            msg = f"已保存账号「{user}」和密码（密码加密保存，只有这台电脑的当前 Windows 用户能用）。"
+        self.status_var.set(msg)
+        self._append_log(msg)
+
+    def _delete_account(self):
+        user = self.user_var.get().strip()
+        if self._account(user) is None:
+            messagebox.showinfo("删除账号", f"「{user or '（空）'}」不是已保存的账号", parent=self.root)
+            return
+        if not messagebox.askyesno("删除账号", f"删除已保存的账号「{user}」和它的密码吗？", parent=self.root):
+            return
+        self.accounts = [a for a in self.accounts if a.get("user") != user]
+        if self.settings.get("account_last") == user:
+            self.settings["account_last"] = self.accounts[0]["user"] if self.accounts else ""
+        self.pwd_var.set("")
+        self._save_settings()
+        self.status_var.set(f"已删除账号「{user}」")
 
     def _toggle_pwd(self):
         hidden = bool(self.pwd_entry.cget("show"))
@@ -2712,6 +2809,12 @@ class App:
             if not auto:
                 messagebox.showwarning("提示", "定时计划里还没有任务模板")
             return False
+        acct = (self.sched.get("account") or "").strip()
+        if acct and acct != self.user_var.get().strip():
+            if self._pick_account(acct):
+                self._append_log(f"定时下载：使用账号「{acct}」")
+            else:
+                self._append_log(f"定时下载：账号「{acct}」没有保存密码，改用当前账号「{self.user_var.get().strip()}」")
         self.sched["last_run"] = datetime.datetime.now().isoformat(timespec="seconds")
         self._save_settings()
         a, b = sp.date_range(self.sched["rule"])
@@ -2874,7 +2977,8 @@ class App:
         ttk.Button(bar, text="用当前任务列表生成", command=from_list).pack(side="left")
         ttk.Button(bar, text="删除选中", command=remove).pack(side="left", padx=6)
         ttk.Label(frm, text="任务模板只记录「功能 + 公司/场 + 字段/阶段」，不记日期；\n每次运行时按上面的日期范围现算。"
-                           "先在主界面把要定时下载的任务加到列表（日期随便选），再点「用当前任务列表生成」。",
+                           "先在主界面把要定时下载的任务加到列表（日期随便选），再点「用当前任务列表生成」。"
+                           f"\n使用账号：主界面当前选中的「{self.user_var.get().strip() or '（未填）'}」（需先「保存账号」）。",
                   style="Hint.TLabel").grid(row=5, column=1, sticky="w")
 
         def collect():
@@ -2891,6 +2995,19 @@ class App:
             if sc["mode"] != "off" and not sc["templates"]:
                 messagebox.showwarning("提示", "请先点「用当前任务列表生成」添加任务模板", parent=dlg)
                 return None
+            sc["account"] = self.user_var.get().strip()
+            if sc["mode"] != "off":
+                a = self._account(sc["account"])
+                if not (a and core.decrypt_password(a.get("pwd") or "")):
+                    try:
+                        env_ok = core.load_credentials()[0] == sc["account"]
+                    except (SystemExit, Exception):
+                        env_ok = False
+                    if not env_ok and not messagebox.askyesno(
+                            "账号密码没有保存",
+                            f"定时下载运行时没有人填密码，需要用已保存的账号。\n账号「{sc['account'] or '（空）'}」"
+                            "还没有保存密码，先在主界面点「保存账号」。\n\n仍然保存这个定时计划吗？", parent=dlg):
+                        return None
             return sp.normalize(sc)
 
         def save():
