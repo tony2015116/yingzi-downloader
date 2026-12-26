@@ -64,6 +64,9 @@ CONFIG = ChainMap({
     "SPLIT_FILL_RATIO": 0.8,            # 拆分时每段目标条数 = 上限 × 比例
     "REFRESH_RECENT_MONTHS": 1,         # 最近几个整月即使已下载过也重新下载（平台上可能还有补录）；0 = 都跳过
     "TRUNCATE_MARGIN": 50,              # 导出文件条数 ≥ 上限 − 此值，视为被平台截断（平台可能把表头也算进 5 万行）
+    "API_MODE": True,                   # 接口模式：同一公司 + 日期字段的第一段在页面上导出，其余直接调用导出接口
+    "API_CONCURRENCY": 3,               # 接口模式同时让平台生成几个导出文件
+    "API_POLL": 1.0,                    # 接口模式查询导出进度的间隔（秒；页面自己是 2.4 秒）
     # 平台限制每次查询只能填一个日期字段。日期："2026-10-01 ~ 2026-10-08" 或 "2026-10-08"
     "FILTER_GROUPS": [
         {"name": "配种日期_2026-10-01~2026-10-08", "org": "广西扬翔农牧有限责任公司",
@@ -1036,6 +1039,242 @@ def download_iteration(driver, group, known_total=None):
 # =====================================================================
 # 超限拆分
 # =====================================================================
+# =====================================================================
+# 接口模式
+#   页面导出一段时，平台依次收到三个请求：查条数（widgets/<表格>/getdata）、建导出任务（POST reportExportRecord，
+#   返回任务 id）、查任务进度（GET reportExportRecord/<id>，每 2.4 秒一次，完成时带 ossUploadUrl）。
+#   同一公司 + 日期字段的第一段照旧在页面上导出，页面监控在页面内存里记下这三个请求；之后的每一段只把
+#   请求里的开始、结束日期换掉直接发送：处理一段时先把后面 API_CONCURRENCY-1 段也提交上去，平台同时生成。
+#   拿到的文件就是平台导出的同一个文件。表头与第一段不同、行数与平台给的条数不同、或任何一步出错，
+#   这一段就改回页面导出；超过 5 万条照旧拆段。
+# =====================================================================
+API = {"tpl": {}, "pending": {}, "plan": [], "off": {}}
+JS_DOWNLOAD_URL = """
+const f = document.createElement('iframe'); f.style.display = 'none'; f.src = arguments[0];
+document.body.appendChild(f); setTimeout(() => { try { f.remove(); } catch (e) {} }, 600000); return true;
+"""
+
+
+def plan(tasks):
+    """run_tasks 开始时调用：记下这次要下载的任务，用来提前提交后面几段。"""
+    API["plan"] = [t for t in tasks if isinstance(t, dict)]
+    API["pending"].clear()
+    API["off"].clear()
+
+
+def _tkey(group):
+    fld = _date_filter(group)
+    return (group.get("org") or "", fld[0]) if fld else None
+
+
+def _dates(group):
+    fld = _date_filter(group)
+    return fld[1].isoformat(), fld[2].isoformat()
+
+
+def _swap_dates(text, tpl, group):
+    s, e = _dates(group)
+    return text.replace(tpl["s0"], "\x00S\x00").replace(tpl["e0"], "\x00E\x00") \
+        .replace("\x00S\x00", s).replace("\x00E\x00", e)
+
+
+def _header_rows(path):
+    import yz_xlsx
+    he = yz_xlsx.header_end(path)
+    out = []
+    for r in yz_xlsx.iter_rows(path):
+        out.append(tuple(r))
+        if len(out) >= he:
+            break
+    return out
+
+
+def api_learn(driver, group, path, page_total):
+    """页面导出一段之后调用：从页面内存里找到查条数、建导出任务、查进度三个请求的写法。"""
+    key = _tkey(group)
+    if not CONFIG.get("API_MODE", True) or not key or key in API["tpl"] or key in API["off"]:
+        return
+    s0, e0 = _dates(group)
+    if s0 == e0 or page_total is None:
+        return
+    ensure_report_frame(driver)
+    T = core.api_templates(driver)
+    has = lambda t: t.get("b") and s0 in t["b"] and e0 in t["b"]
+    exp = [k for k, t in T.items() if k.endswith("/reportExportRecord") and t["m"] == "POST" and has(t)]
+    poll = [k for k, t in T.items() if k.endswith("/reportExportRecord/{id}")]
+    cnt = []
+    for k, t in T.items():
+        if k.endswith("/getdata") and t["m"] == "POST" and has(t):
+            body = core.api_body(driver, k)
+            data = body.get("data") if isinstance(body, dict) else None
+            tc = data.get("totalCount") if isinstance(data, dict) else None
+            try:
+                if tc is not None and int(tc) == int(page_total):
+                    cnt.append(k)
+            except (TypeError, ValueError):
+                pass
+    if not (exp and poll and cnt):
+        why = "没找到" + "、".join(n for n, v in (("建导出任务", exp), ("查进度", poll), ("查条数", cnt)) if not v) + "的请求"
+        API["off"][key] = why
+        log(f"  接口模式未启用（{key[1]}）：{why}，继续用页面导出")
+        return
+    poll_url = T[poll[-1]]["u"]
+    m = re.search(r"/reportExportRecord/(\d+)", poll_url)
+    if not m:
+        return
+    API["tpl"][key] = {"exp": exp[-1], "exp_u": T[exp[-1]]["u"], "exp_b": T[exp[-1]]["b"],
+                       "cnt": cnt[-1], "cnt_u": T[cnt[-1]]["u"], "cnt_b": T[cnt[-1]]["b"],
+                       "poll": poll[-1], "poll_u": poll_url, "poll_id": m.group(1),
+                       "s0": s0, "e0": e0, "header": _header_rows(path)}
+    log(f"  接口模式：已记下「{key[1]}」的导出方式，后面的日期段直接调用导出接口"
+        f"（平台同时生成 {CONFIG['API_CONCURRENCY']} 个）")
+
+
+def _later(group, key):
+    names = [g.get("name") for g in API["plan"]]
+    i = names.index(group["name"]) if group["name"] in names else len(names)
+    return [g for g in API["plan"][i + 1:] if _tkey(g) == key]
+
+
+@core.timed("接口：提交导出")
+def _submit(driver, tpl, groups):
+    """先查条数，没超上限的再建导出任务。结果记进 API["pending"]。模板丢失返回 False。"""
+    res = core.api_fetch(driver, tpl["cnt"], [{"url": tpl["cnt_u"], "json": True, "body": _swap_dates(tpl["cnt_b"], tpl, g)}
+                                              for g in groups], CONFIG["API_CONCURRENCY"], 120)
+    if res is None:
+        return False
+    go = []
+    for g, r in zip(groups, res):
+        data = (r.get("json") or {}).get("data") if isinstance(r.get("json"), dict) else None
+        tc = data.get("totalCount") if isinstance(data, dict) else None
+        try:
+            tc = int(tc)
+        except (TypeError, ValueError):
+            API["pending"][g["name"]] = {"err": f"查条数没有结果（{r.get('err') or r.get('text') or r.get('st')}）"}
+            continue
+        if tc > CONFIG["EXPORT_ROW_LIMIT"]:
+            API["pending"][g["name"]] = {"split": tc}
+        elif tc == 0:
+            API["pending"][g["name"]] = {"total": 0}
+        else:
+            API["pending"][g["name"]] = {"total": tc}
+            go.append(g)
+    if go:
+        res = core.api_fetch(driver, tpl["exp"], [{"url": tpl["exp_u"], "json": True, "body": _swap_dates(tpl["exp_b"], tpl, g)}
+                                                  for g in go], CONFIG["API_CONCURRENCY"], 120)
+        if res is None:
+            return False
+        for g, r in zip(go, res):
+            data = (r.get("json") or {}).get("data") if isinstance(r.get("json"), dict) else None
+            rid = data.get("id") if isinstance(data, dict) else None
+            if rid:
+                API["pending"][g["name"]].update(id=str(rid), t0=time.time())
+            else:
+                API["pending"][g["name"]] = {"err": f"建导出任务没有返回编号（{r.get('err') or r.get('text') or r.get('st')}）"}
+    return True
+
+
+def _wait_new_xlsx(before, timeout):
+    end = time.time() + timeout
+    while time.time() < end:
+        core.check_stop()
+        new = [p for p in list_xlsx() - before if os.path.exists(p)]
+        for p in sorted(new, key=lambda x: os.path.getmtime(x)):
+            if core.file_stable(p):
+                return p
+        time.sleep(0.3)
+    return None
+
+
+def api_iteration(driver, group):
+    """接口模式导出一段，返回 (文件, 行数, 平台条数)；不能用接口模式时返回 None（改用页面导出）。"""
+    key = _tkey(group)
+    tpl = API["tpl"].get(key) if key else None
+    if not tpl:
+        return None
+    t_start = time.time()
+    ensure_report_frame(driver)
+    need = [] if group["name"] in API["pending"] else [group]
+    need += [g for g in _later(group, key) if g["name"] not in API["pending"]][:max(0, CONFIG["API_CONCURRENCY"] - 1)]
+    if need and not _submit(driver, tpl, need):
+        API["tpl"].pop(key, None)
+        log("  页面已刷新，接口模式暂停，改用页面导出（导出后重新记下导出方式）")
+        return None
+    p = API["pending"].pop(group["name"], None) or {}
+    if p.get("err"):
+        log(f"  接口模式：{p['err']}，这一段改用页面导出")
+        return None
+    if "split" in p:
+        raise NeedSplit(p["split"])
+    log(f"---- 开始下载组: {group['name']}（接口导出，平台条数 {p.get('total')}）----")
+    if p.get("total") == 0:
+        return None                      # 没有数据：交给页面流程按原来的方式处理
+    url = None
+    t_poll = time.time()
+    while time.time() - t_poll < CONFIG["DOWNLOAD_TIMEOUT"]:
+        core.check_stop()
+        r = core.api_fetch(driver, tpl["poll"], [{"url": tpl["poll_u"].replace(tpl["poll_id"], p["id"]), "json": True}], 1, 60)
+        if r is None:
+            API["tpl"].pop(key, None)
+            log("  页面已刷新，接口模式暂停，这一段改用页面导出")
+            return None
+        data = (r[0].get("json") or {}).get("data") if isinstance(r[0].get("json"), dict) else None
+        if isinstance(data, dict) and data.get("ossUploadUrl"):
+            url = data["ossUploadUrl"]
+            break
+        time.sleep(CONFIG["API_POLL"])
+    if not url:
+        log(f"  接口导出 {fmt_secs(time.time() - t_poll)} 没有完成，这一段改用页面导出")
+        return None
+    t_ready = time.time()
+    before = list_xlsx()
+    _js(driver, JS_DOWNLOAD_URL, url)
+    path = _wait_new_xlsx(before, 180)
+    if not path:
+        log("  接口导出的文件没有下载下来，这一段改用页面导出")
+        return None
+    rows = xlsx_data_rows(path)
+    header = _header_rows(path)
+    if header != tpl["header"] or rows != p["total"]:
+        why = "表头与页面导出的不同" if header != tpl["header"] else f"文件 {rows} 条，平台条数 {p['total']}"
+        log(f"  接口导出的文件不对（{why}），这一段改用页面导出")
+        if header != tpl["header"]:
+            API["tpl"].pop(key, None)
+            API["off"][key] = why
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return None
+    log(f"导出文件共 {rows} 条数据（表头、条数已核对）")
+    log(f"耗时明细：等平台生成 {fmt_secs(t_ready - t_start)} · 下载 {fmt_secs(time.time() - t_ready)} · "
+        f"合计 {fmt_secs(time.time() - t_start)}")
+    return path, rows, p["total"]
+
+
+def iteration(driver, group):
+    """导出一段：能用接口模式就用接口，否则在页面上导出（并记下导出方式供后面的段使用）。"""
+    try:
+        r = api_iteration(driver, group)
+    except (NeedSplit, StopRequested, InvalidSessionIdException):
+        raise
+    except Exception as e:
+        _raise_if_dead(e)
+        log(f"  接口导出出错，这一段改用页面导出：{str(e)[:100]}")
+        r = None
+    if r:
+        return r
+    tmp, total, page_total = download_iteration(driver, group)
+    try:
+        api_learn(driver, group, tmp, page_total)
+    except (StopRequested, InvalidSessionIdException):
+        raise
+    except Exception as e:
+        _raise_if_dead(e)
+        log(f"  记下导出方式时出错（不影响下载）：{str(e)[:100]}")
+    return tmp, total, page_total
+
+
 def _date_filter(group):
     """任务里的日期区间条件：(字段, 开始 date, 结束 date)；没有则 None。"""
     for k, v in group.get("filters", {}).items():
@@ -1111,7 +1350,7 @@ def _save(tmp, folder, group, n):
 def _download_parts(driver, group, folder, depth, done):
     """分段下载：每段存进 folder；某段仍超限会继续拆。done 收集每段的 {range, total, rows, path}。"""
     try:
-        tmp, total, page_total = download_iteration(driver, group)
+        tmp, total, page_total = iteration(driver, group)
     except NeedSplit as e:
         parts = split_group(group, e.total)
         if not parts or depth >= 6:
@@ -1266,7 +1505,7 @@ def download_group(driver, group):
     stem = _stem(group)
     seg_dir = os.path.join(base, stem + "_分段")
     try:
-        tmp, total, page_total = download_iteration(driver, group)
+        tmp, total, page_total = iteration(driver, group)
     except NeedSplit as e:
         parts = split_group(group, e.total)
         if not parts:
@@ -1354,7 +1593,7 @@ def reload_page(driver):
     _goto(driver)
 
 
-ADAPTER = core.Adapter(goto=_goto, run=download_group, reload=reload_page, name=lambda g: g["name"],
+ADAPTER = core.Adapter(goto=_goto, run=download_group, reload=reload_page, name=lambda g: g["name"], plan=plan,
                        download_dir=lambda: CONFIG["DOWNLOAD_DIR"], title=TITLE)
 
 

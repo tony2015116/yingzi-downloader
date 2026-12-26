@@ -17,6 +17,8 @@ import sys
 import csv
 import time
 import datetime
+import base64
+import tempfile
 from collections import ChainMap
 
 from selenium.webdriver.common.by import By
@@ -52,6 +54,8 @@ CONFIG = ChainMap({
     "REFRESH_RECENT_MONTHS": 1,     # 最近几个整月即使已下完也重新检查（可能有补录的单据）；0 = 都跳过
     "RESET_BETWEEN_TASKS": True,
     "MAX_ROWS": 5000,           # 单个任务最多下载多少条详情
+    "API_MODE": True,           # 接口模式：第一张单据在页面上导出并核对，其余直接调用平台的导出接口
+    "API_CONCURRENCY": 4,       # 接口模式同时导出几张单据（平台压力与速度的折中，不要太大）
     "FILTER_GROUPS": [
         {"name": "信宜场_202610", "filters": {"所在场": "信宜场",
                                               "起始转移时间": "2026-10-01", "截止转移时间": "2026-10-08"}},
@@ -1588,6 +1592,140 @@ def _wait_rows(driver, need, timeout):
 # =====================================================================
 # 单个任务
 # =====================================================================
+# =====================================================================
+# 接口模式
+#   页面上每张单据：点「详情」（平台 saleTransfer/detail）→ 点「导出」（saleTransfer/exportDetail/<id>）。
+#   导出文件只需要第二个请求。第一张单据照旧在页面上导出，页面监控在页面内存里记下这个请求；
+#   再用同一个请求把这张单据下载一次，和页面导出的文件逐格比对，一致才启用。之后每张单据用列表接口
+#   （saleTransfer?...）返回的 id 直接请求导出文件，同时 API_CONCURRENCY 张。文件就是平台导出的同一个文件。
+#   单张失败改用页面导出；比对不一致或模板丢失（页面刷新）就回到页面模式，下一张页面导出时重新核对。
+# =====================================================================
+LIST_SUFFIX = "/saleTransfer"
+EXPORT_SUFFIX = "/saleTransfer/exportDetail/{id}"
+API = {"key": None, "url": None, "tpl_id": None, "verified": False, "off": ""}
+
+
+def api_reset(reason=""):
+    API.update(key=None, url=None, tpl_id=None, verified=False)
+    if reason:
+        API["off"] = reason
+
+
+def id_map(driver):
+    """当前列表（列表接口最近一次的返回）里 单据编号 → id。一个字符串只对应一张单据时才收录。"""
+    body = core.api_body(driver, LIST_SUFFIX)
+    data = (body or {}).get("data") if isinstance(body, dict) else None
+    items = (data or {}).get("list") if isinstance(data, dict) else None
+    found = {}
+    for it in items or []:
+        if not isinstance(it, dict) or not it.get("id"):
+            continue
+        for v in it.values():
+            if isinstance(v, str) and 4 <= len(v.strip()) <= 64:
+                found.setdefault(v.strip(), set()).add(str(it["id"]))
+    return {k: next(iter(v)) for k, v in found.items() if len(v) == 1}
+
+
+def _excel_values(path):
+    low = path.lower()
+    if low.endswith((".xlsx", ".xlsm")):
+        import yz_xlsx
+        rows = yz_xlsx.read_rows(path)
+    else:
+        import xlrd
+        sh = xlrd.open_workbook(path).sheet_by_index(0)
+        rows = [sh.row_values(i) for i in range(sh.nrows)]
+    out = [tuple(r) for r in rows]
+    while out and not any(v not in (None, "") for v in out[-1]):
+        out.pop()
+    return [tuple(v for v in r) for r in out]
+
+
+def _write_temp(folder, ext, data):
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(suffix=ext, prefix=".接口下载_", dir=folder)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    return tmp
+
+
+def api_learn(driver, info, ui_path):
+    """页面导出一张单据之后调用：找到导出请求的模板，用它再下载这张单据，和页面导出的逐格比对。"""
+    if not CONFIG.get("API_MODE", True) or API["off"] or API["verified"]:
+        return
+    no = str(info.get("单据编号") or "").strip()
+    key = next((k for k in core.api_templates(driver) if k.endswith(EXPORT_SUFFIX)), None)
+    rid = id_map(driver).get(no)
+    if not (key and rid and no):
+        return
+    url = core.api_templates(driver)[key]["u"]
+    if rid not in url:
+        return
+    try:
+        res = core.api_fetch(driver, key, [{"url": url}], 1, 60)
+        r = (res or [{}])[0]
+        if not r.get("b64"):
+            api_reset(f"接口没有返回文件（{r.get('err') or '模板已失效'}）")
+            log(f"  接口模式未启用：{API['off'][:80]}，继续用页面导出")
+            return
+        ext = os.path.splitext(ui_path)[1] or ".xlsx"
+        tmp = _write_temp(os.path.dirname(ui_path), ext, base64.b64decode(r["b64"]))
+        try:
+            same = _excel_values(tmp) == _excel_values(ui_path)
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    except (StopRequested, InvalidSessionIdException):
+        raise
+    except Exception as e:
+        _raise_if_dead(e)
+        api_reset(f"核对出错：{str(e)[:60]}")
+        log(f"  接口模式未启用：{API['off']}，继续用页面导出")
+        return
+    if not same:
+        api_reset("接口下载的文件与页面导出的内容不一致")
+        log(f"  接口模式未启用：{API['off']}，继续用页面导出")
+        return
+    API.update(key=key, url=url, tpl_id=rid, verified=True)
+    log(f"  接口模式：已核对 {no} 接口下载的文件与页面导出的完全一致，后面的单据直接调用导出接口"
+        f"（同时 {CONFIG['API_CONCURRENCY']} 张）")
+
+
+def api_download(driver, jobs, folder):
+    """接口模式下载一批单据。jobs: [{"rid", "info", "n", ...}]。
+    返回 [(job, 临时文件路径或 None, 失败原因)]；模板丢失（页面刷新过）返回 None。"""
+    reqs = [{"url": API["url"].replace(API["tpl_id"], j["rid"])} for j in jobs]
+    res = core.api_fetch(driver, API["key"], reqs, CONFIG["API_CONCURRENCY"], timeout=max(60, 15 * len(jobs)))
+    if res is None:
+        return None
+    ext = ".xlsx"
+    out = []
+    for j, r in zip(jobs, res):
+        if not r.get("b64"):
+            out.append((j, None, r.get("err") or f"HTTP {r.get('st')}"))
+            continue
+        tmp = _write_temp(folder, j.get("ext") or ext, base64.b64decode(r["b64"]))
+        if core.excel_ok(tmp):
+            out.append((j, tmp, ""))
+        else:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            out.append((j, None, "返回的不是能打开的 Excel 文件"))
+    return out
+
+
+def _find_row_btn(driver, no):
+    """当前页里单据编号为 no 的那一行的「详情」按钮。"""
+    for b in _js(driver, JS_DETAIL_BTNS, DETAIL_TEXTS) or []:
+        if str((_js(driver, JS_ROW_INFO, b, default={}) or {}).get("单据编号") or "").strip() == no:
+            return b
+    return None
+
+
 def download_one_group(driver, group):
     """一个任务 = 一个场 + 一个转移时间段。返回 {"path": 文件夹, "total", "rows"}；搜索无数据返回 None。"""
     name = group["name"]
@@ -1657,6 +1795,97 @@ def download_one_group(driver, group):
     n = done = skipped = failed = streak = 0
     page = 1
     seen = set()
+    API["off"] = ""         # 上个任务没启用接口模式的原因不带到这个任务（核对过的模板仍可继续用）
+    queue = []              # 接口模式：本页等着一起导出的单据
+    ui_ext = [".xlsx"]
+
+    def ui_one(btn, info, n_, label):
+        """页面导出一张单据（原来的方式）。成功后让接口模式学习并核对。"""
+        nonlocal done, failed, streak
+        try:
+            path = download_detail(driver, btn)
+            final = move_unique(path, folder, record_name(info, n_))
+            ui_ext[0] = os.path.splitext(final)[1] or ui_ext[0]
+            index.add(info, final, "完成", n_)
+            done += 1
+            streak = 0
+            log(f"  已保存 {os.path.basename(final)}")
+        except (StopRequested, InvalidSessionIdException):
+            raise
+        except Exception as e:
+            _raise_if_dead(e)
+            failed += 1
+            streak += 1
+            index.add(info, "", f"失败：{str(e)[:60]}", n_)
+            log(f"  导出失败：{str(e)[:120]}")
+            try:
+                ensure_page(driver)
+                dlg = _js(driver, JS_TOP_DIALOG, DIALOG_CSS)
+                if dlg is not None:
+                    _close_dialog(driver, dlg)
+            except (StopRequested, InvalidSessionIdException):
+                raise
+            except Exception:
+                pass
+            if streak >= 3:
+                raise RuntimeError(f"连续 {streak} 条导出失败，可能页面状态异常，重新打开页面后续传")
+            return
+        try:
+            api_learn(driver, info, final)
+        except (StopRequested, InvalidSessionIdException):
+            raise
+        except Exception as e:
+            _raise_if_dead(e)
+            log(f"  接口模式核对出错（忽略，继续用页面导出）：{str(e)[:80]}")
+        ensure_page(driver)
+
+    def flush():
+        """接口模式：把本页排队的单据一起导出；没成功的逐张改用页面导出。"""
+        nonlocal done
+        if not queue:
+            return
+        batch = queue[:]
+        queue.clear()
+        for j in batch:
+            j["ext"] = ui_ext[0]
+        t0 = time.time()
+        log(f"  接口导出 {len(batch)} 张（同时 {CONFIG['API_CONCURRENCY']} 张）...")
+        res = api_download(driver, batch, folder)
+        if res is None:
+            api_reset()
+            log("  页面已刷新，接口模式暂停，改用页面导出（下一张导出后重新核对）")
+            res = [(j, None, "模板已失效") for j in batch]
+        retry = []
+        try:
+            for j, tmp, why in res:
+                if tmp:
+                    final = move_unique(tmp, folder, record_name(j["info"], j["n"]))
+                    index.add(j["info"], final, "完成", j["n"])
+                    done += 1
+                    log(f"  已保存 {os.path.basename(final)}")
+                else:
+                    retry.append((j, why))
+        finally:
+            for _, tmp, _ in res:              # 中途停止时，没改名的临时文件不留下
+                if tmp and os.path.exists(tmp):
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+        log(f"  接口导出完成 {len(batch) - len(retry)}/{len(batch)} 张，用时 {fmt_secs(time.time() - t0)}")
+        for j, why in retry:
+            check_stop()
+            log(f"== {j['label']}：接口导出没成功（{str(why)[:60]}），改用页面导出 ==")
+            btn = _find_row_btn(driver, j["no"])
+            if btn is None:
+                index.add(j["info"], "", "失败：页面上找不到这一行", j["n"])
+                nonlocal_fail()
+                continue
+            ui_one(btn, j["info"], j["n"], j["label"])
+
+    def nonlocal_fail():
+        nonlocal failed
+        failed += 1
     core.progress(0, total)
     if _js(driver, JS_CUR_PAGE) not in (None, 1):
         log(f"  列表停在第 {_js(driver, JS_CUR_PAGE)} 页，先回到第 1 页")
@@ -1664,6 +1893,7 @@ def download_one_group(driver, group):
     while True:
         _wait_rows(driver, 1, 15)
         count = len(_js(driver, JS_DETAIL_BTNS, DETAIL_TEXTS) or [])
+        page_ids = None
         for k in range(count):
             check_stop()
             _wait_rows(driver, k + 1, 20)
@@ -1690,36 +1920,20 @@ def download_one_group(driver, group):
                 if (index.rows.get(no) or {}).get("导出状态") not in ("完成", "已存在"):
                     index.add(info, old, "已存在", n)
                 continue
+            if API["verified"] and no:
+                if page_ids is None:
+                    page_ids = id_map(driver)
+                rid = page_ids.get(no)
+                if rid:
+                    queue.append({"rid": rid, "info": info, "n": n, "no": no, "label": label})
+                    if n >= CONFIG["MAX_ROWS"]:
+                        break
+                    continue
             log(f"== {label}（第 {page} 页）==")
-            try:
-                path = download_detail(driver, cur[k])
-                final = move_unique(path, folder, record_name(info, n))
-                index.add(info, final, "完成", n)
-                done += 1
-                streak = 0
-                log(f"  已保存 {os.path.basename(final)}")
-            except (StopRequested, InvalidSessionIdException):
-                raise
-            except Exception as e:
-                _raise_if_dead(e)
-                failed += 1
-                streak += 1
-                index.add(info, "", f"失败：{str(e)[:60]}", n)
-                log(f"  导出失败：{str(e)[:120]}")
-                try:
-                    ensure_page(driver)
-                    dlg = _js(driver, JS_TOP_DIALOG, DIALOG_CSS)
-                    if dlg is not None:
-                        _close_dialog(driver, dlg)
-                except (StopRequested, InvalidSessionIdException):
-                    raise
-                except Exception:
-                    pass
-                if streak >= 3:
-                    raise RuntimeError(f"连续 {streak} 条导出失败，可能页面状态异常，重新打开页面后续传")
-            ensure_page(driver)
+            ui_one(cur[k], info, n, label)
             if n >= CONFIG["MAX_ROWS"]:
                 break
+        flush()
         if n >= CONFIG["MAX_ROWS"]:
             log(f"已达单任务上限 {CONFIG['MAX_ROWS']} 条，停止")
             break
