@@ -20,7 +20,10 @@ CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".fpf_tool.json")
 
 # 下载器的功能 → 数据处理的任务
 # 下载器的功能键（app_gui.KINDS）→ 数据处理的任务。注意下载器里母猪档案的键是 "sow"
-AFTER_KINDS = {"report": "sow", "transfer": "transfer", "sow": "archive"}
+AFTER_KINDS = {"report": "sow", "transfer": "transfer", "sow": "archive",
+               "genetic": "genetic", "ebv": "ebv", "pedigree": "pedigree"}
+# 只合并、不清洗的三种：文件名前缀 → 按文件名第几段分组（None = 不分组）
+_MERGE_ONLY = {"genetic": ("遗传性状", 1), "ebv": ("育种值", 1), "pedigree": ("系谱", None)}
 AFTER_HINT = "下载后整理成 R 文件（.rds）"
 
 
@@ -318,6 +321,8 @@ def collect(task, root):
     from fpf.transfer import parse_transfer_filename
     if not os.path.isdir(root):
         return []
+    if task in _MERGE_ONLY:
+        return _collect_merge_only(task, root)
     if task == "sow":
         groups = {}
         for path, name in _walk(root):
@@ -375,6 +380,25 @@ def collect(task, root):
     return [(g, groups[g], note if i == 0 else "") for i, g in enumerate(order)]
 
 
+def _collect_merge_only(task, root):
+    """遗传性状 / 育种值 / 系谱：文件夹里（含「_分段」文件夹里）所有这类导出文件，按下载先后排（最新的在最后）。
+    遗传性状按性状分组（生长性状……），育种值按页签分组，系谱不分组。"""
+    prefix, part = _MERGE_ONLY[task]
+    groups = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))        # 「.…_临时」是下载中的工作文件夹
+        for f in filenames:
+            if not f.startswith(prefix + "_") or not f.lower().endswith((".xlsx", ".xlsm")) or f.startswith("~$"):
+                continue
+            path = os.path.join(dirpath, f)
+            seg = os.path.basename(dirpath)
+            name = seg if seg.startswith(prefix + "_") and seg.endswith("_分段") else f
+            bits = name.split("_")
+            label = bits[part] if part is not None and len(bits) > part else ""
+            groups.setdefault(label, []).append((_mtime(path), path))
+    return [(label, [p for _, p in sorted(items)], "") for label, items in sorted(groups.items())]
+
+
 def _tab_settings(cfg, task):
     """「数据处理」页里这个功能的设置（没改过就是默认值）。"""
     from fpf.app_io import parse_sheet
@@ -420,7 +444,8 @@ def after_download(kind, root, log, alerts=None, force=False):
             rules = load_saved_rules()
         except Exception as e:
             log(f"自定义品种品系规则读不了（{e}），改用内置默认规则")
-    name = {"sow": "母猪综合查询", "transfer": "猪只转移", "archive": "母猪档案"}[task]
+    name = {"sow": "母猪综合查询", "transfer": "猪只转移", "archive": "母猪档案",
+            "genetic": "遗传性状", "ebv": "育种值", "pedigree": "系谱"}[task]
     written = []
     for label, files, note in groups:
         out = os.path.join(root, f"{name}_{label}" if label else name) + EXPORT_FORMATS[st["fmt"]]

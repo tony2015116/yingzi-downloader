@@ -198,3 +198,48 @@ def test_pipeline_split_transfer_by_type(tmp_path):
     df, written = run_pipeline([str(d)], task="transfer", out_path=out, fmt="csv",
                                log=lambda s: None, baseline=False)
     assert written == out and len(pd.read_csv(out, encoding="utf-8-sig")) == 3
+
+
+# --------------------------------------------------------------------------- 遗传性状 / 育种值 / 系谱：只合并
+def test_merge_only_genetic_whole_folder(tmp_path):
+    import pandas as pd
+    _csv_cfg()                                                            # 只影响猪只转移，这里用默认 rds
+    root = tmp_path / "遗传性状查询"
+    hdr = ["序号", "国标编码", "测定猪场", "达100kg日龄", "背膘(mm)"]
+    old = _xlsx(str(root / "生长性状" / "2026年" / "10月" / "遗传性状_生长性状_全部场_2026-10-01~2026-10-31_3条.xlsx"),
+                [hdr, [1, "CN1", "甲", 160, 10.1], [2, "CN2", "甲", 158, 9.8], [3, "CN3", "乙", 162, 11.0]])
+    new = _xlsx(str(root / "生长性状" / "2026年" / "10月" / "遗传性状_生长性状_乙_2026-10-01~2026-10-31_1条.xlsx"),
+                [["系谱查询结果"], ["序号", "国标编码", "测定猪场", "达100kg日龄", "背膘（mm）"], [1, "CN3", "乙", 161, 10.9]])
+    seg = root / "生长性状" / "2026年" / "遗传性状_生长性状_全部场_2026-11-01~2026-12-26_分段"
+    s1 = _xlsx(str(seg / "遗传性状_生长性状_全部场_2026-11-01~2026-11-30_1条.xlsx"), [hdr, [1, "CN4", "甲", 159, 10.0]])
+    _xlsx(str(root / "生长性状" / ".遗传性状_临时" / "遗传性状_x.xlsx"), [hdr, [1, "CNX", "甲", 1, 1]])   # 下载中的临时文件
+    _touch(old, time.time() - 7200)
+    _touch(new, time.time() - 3600)
+    groups = app_fpf.collect("genetic", str(root))
+    assert [(g, len(f)) for g, f, _ in groups] == [("生长性状", 3)] and groups[0][1][-1] == s1
+    alerts = []
+    out = app_fpf.after_download("genetic", str(root), lambda s: None, alerts)
+    assert out == [str(root / "遗传性状_生长性状.rds")] and not alerts
+    from fpf.pipeline import run_pipeline
+    df, _ = run_pipeline(groups[0][1], task="genetic", log=lambda s: None, baseline=False)
+    assert sorted(df["国标编码"]) == ["CN1", "CN2", "CN3", "CN4"]           # 去重：CN3 只留一行
+    assert df.loc[df["国标编码"] == "CN3", "达100kg日龄"].item() == 161       # 留的是新下载的
+    assert list(df["序号"]) == [1, 2, 3, 4]
+
+
+def test_merge_only_groups_ebv_by_tab_and_pedigree(tmp_path):
+    e = tmp_path / "育种值查询"
+    _xlsx(str(e / "2026年" / "12月" / "育种值_按个体_国标2个.xlsx"), [["国标编码", "TPI"], ["A", 1], ["B", 2]])
+    _xlsx(str(e / "2026年" / "12月" / "育种值_按批次_国标1个.xlsx"), [["国标编码", "TPI"], ["C", 3]])
+    assert sorted(g for g, _, _ in app_fpf.collect("ebv", str(e))) == ["按个体", "按批次"]
+    p = tmp_path / "系谱查询"
+    _xlsx(str(p / "系谱_国标2个.xlsx"), [["国标编码", "父亲国标", "查询场"], ["A", "F1", "甲"], ["B", "F2", "甲"]])
+    out = app_fpf.after_download("pedigree", str(p), lambda s: None)
+    assert out == [str(p / "系谱.rds")]
+
+
+def test_id_column_skips_parents():
+    from fpf.merge_only import id_column
+    assert id_column(["序号", "父亲国标编码", "国标编码"]) == "国标编码"
+    assert id_column(["序号", "母亲国标号", "个体国标"]) == "个体国标"
+    assert id_column(["序号", "耳号"]) is None

@@ -244,7 +244,7 @@ def _result_info(info):
     return str(info or ""), "", None
 
 
-AFTER_KINDS = ("report", "transfer", "sow")          # 可以「下载后整理成 R 文件」的功能，键同 KINDS（见 app_fpf.AFTER_KINDS）
+AFTER_KINDS = ("report", "transfer", "sow", "genetic", "ebv", "pedigree")   # 可以「下载后整理」的功能，键同 KINDS
 APP_USER_MODEL_ID = "tony2015116.YingziDownloader"   # 与安装程序里快捷方式的 AppUserModelID 一致
 
 
@@ -731,7 +731,7 @@ class App:
             + "\n\n详细见 .rds 旁边的「列变化记录.csv」；确认是改名的列可在「数据处理 → 列名对照」里加一条。",
             parent=self.root))
 
-    def _after_check(self, row, kind):
+    def _after_check(self, row, kind, text="下载后整理成 R 文件（.rds）"):
         """「下载后整理成 R 文件」：这个功能的任务下载完，把下载文件夹里所有同类数据（不只是这次下载的）
         按「数据处理」页里的设置合并整理成 .rds。"""
         if not hasattr(self, "after_vars"):
@@ -741,7 +741,7 @@ class App:
             saved["sow"] = saved["sowfile"]
         v = tk.BooleanVar(value=bool(saved.get(kind, True)))         # 默认打开
         self.after_vars[kind] = v
-        c = ttk.Checkbutton(row, text="下载后整理成 R 文件（.rds）", variable=v)
+        c = ttk.Checkbutton(row, text=text, variable=v)
         c.pack(side="right", padx=(0, 16))
         self.lock_widgets.append(c)
 
@@ -1448,6 +1448,7 @@ class App:
                   style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_genetic)
         b.pack(side="right")
+        self._after_check(row, "genetic", "下载后合并成 R 文件（.rds）")
         self.lock_widgets.append(b)
         self._g_mode_changed()
         self._g_codes_changed()
@@ -1614,6 +1615,7 @@ class App:
                   style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_ebv)
         b.pack(side="right")
+        self._after_check(row, "ebv", "下载后合并成 R 文件（.rds）")
         self.lock_widgets.append(b)
         self._e_codes_changed()
 
@@ -1750,6 +1752,7 @@ class App:
                   style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_pedigree)
         b.pack(side="right")
+        self._after_check(row, "pedigree", "下载后合并成 R 文件（.rds）")
         self.lock_widgets.append(b)
         self._p_codes_changed()
         self._refresh_farm_boxes()

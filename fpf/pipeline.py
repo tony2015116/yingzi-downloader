@@ -11,7 +11,7 @@ from typing import Callable
 
 import pandas as pd
 
-from . import archive, cleaning, transfer
+from . import archive, cleaning, merge_only, transfer
 from .importer import _fail_line, import_xlsx
 from .rds_writer import write_rds
 from .report import as_reporter, esc, fmt_n, fmt_size
@@ -48,6 +48,16 @@ TASKS = {
                     default_out="母猪档案_清洗",
                     file_filter=lambda name: archive.parse_archive_filename(name) is not None,
                     filter_hint=archive.FILENAME_PATTERN_HINT),
+    # 下面三种没有清洗规则：只合并（按列名对齐、同一个体保留最新下载的记录），供「下载后整理」用
+    "genetic": Task("genetic", "遗传性状查询", merge_only.merge_latest, required=merge_only.ID_HINTS,
+                    default_out="遗传性状_合并", file_filter=lambda name: name.startswith("遗传性状_"),
+                    filter_hint="遗传性状_….xlsx"),
+    "ebv": Task("ebv", "育种值查询", merge_only.merge_latest, required=merge_only.ID_HINTS,
+                default_out="育种值_合并", file_filter=lambda name: name.startswith("育种值_"),
+                filter_hint="育种值_….xlsx"),
+    "pedigree": Task("pedigree", "系谱查询", merge_only.merge_latest, required=merge_only.ID_HINTS,
+                     default_out="系谱_合并", file_filter=lambda name: name.startswith("系谱_"),
+                     filter_hint="系谱_….xlsx"),
 }
 
 # 导出格式: 名称 -> 扩展名

@@ -1346,7 +1346,9 @@ def download_task(driver, task):
     log(f"---- 开始：{task_name(task)} ----")
     log(f"条件：{describe_conditions(task)}")
     a, b = _date(task["start"]), _date(task["end"])
-    base = period_folder(CONFIG["DOWNLOAD_DIR"], a, b) if a else period_folder(CONFIG["DOWNLOAD_DIR"], today, today)
+    # 按性状分文件夹：遗传性状查询 › 生长性状 › 2026年 › 11月 › …（「直接保存到所选文件夹」时不建）
+    root = CONFIG["DOWNLOAD_DIR"] if CONFIG.get("FLAT") else os.path.join(CONFIG["DOWNLOAD_DIR"], task["trait"])
+    base = period_folder(root, a, b) if a else period_folder(root, today, today)
     stem = make_stem(task)
     seg_dir = os.path.join(base, stem + "_分段")
     work = os.path.join(base, f".{stem}_临时")
