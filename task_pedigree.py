@@ -465,58 +465,9 @@ def found_codes(path):
 
 @core.timed("合并各次导出")
 def merge_with_source(pieces, out):
-    """合并各次导出：表头取第一个文件，末尾加「查询场」「查询状态」两列；序号重新编号。返回数据行数。"""
-    import openpyxl
-    import yz_xlsx
-    from openpyxl.cell import WriteOnlyCell
-    from openpyxl.styles import Font, PatternFill, Alignment
-    from openpyxl.utils import get_column_letter
-    wb_out = openpyxl.Workbook(write_only=True)
-    ws_out = None
-    rows, width, renum = 0, None, False
-    bold, fill = Font(bold=True), PatternFill("solid", fgColor="F2F4F7")
-    for i, p in enumerate(pieces):
-        he = gn._header_end(p["path"])
-        try:
-            if ws_out is None:
-                ws_out = wb_out.create_sheet(gn._sheet_title(p["path"]) or "系谱")
-            for r_i, r in enumerate(yz_xlsx.iter_rows(p["path"]), 1):
-                r = list(r)
-                if r_i <= he:
-                    if i == 0:
-                        if width is None:
-                            width = len(r)
-                        extra = ["查询场", "查询状态"] if r_i == he else ["", ""]
-                        if r_i == he:
-                            renum = bool(r) and gn._n(r[0]) in ("序号", "#", "No.", "NO")
-                            for c, v in enumerate(r + extra, 1):
-                                ws_out.column_dimensions[get_column_letter(c)].width = \
-                                    max(10, min(40, len(str(v or "")) * 2 + 2))
-                            try:
-                                ws_out.freeze_panes = f"A{he + 1}"
-                            except Exception:
-                                pass
-                        cells = []
-                        for v in r + [None] * max(0, (width or 0) - len(r)) + extra:
-                            c = WriteOnlyCell(ws_out, value=v)
-                            c.font, c.fill = bold, fill
-                            c.alignment = Alignment(horizontal="center", vertical="center")
-                            cells.append(c)
-                        ws_out.append(cells)
-                    continue
-                if not any(v not in (None, "") for v in r):
-                    continue
-                rows += 1
-                if renum:
-                    r[0] = rows
-                r = (r + [None] * max(0, (width or 0) - len(r)))[:max(width or len(r), len(r))]
-                ws_out.append(r + [p["farm"], p["status"]])
-        except yz_xlsx.XlsxError as e:
-            raise RuntimeError(f"读取 {os.path.basename(p['path'])} 失败：{e}") from None
-    if ws_out is None:
-        ws_out = wb_out.create_sheet("系谱")
-    wb_out.save(out)
-    return rows
+    """合并各次导出：按列名对齐（见 task_genetic.merge_xlsx），末尾加「查询场」「查询状态」两列；序号重新编号。"""
+    return gn.merge_xlsx([p["path"] for p in pieces], out, extra_titles=["查询场", "查询状态"],
+                         extra_values=[(p["farm"], p["status"]) for p in pieces], default_title="系谱")
 
 
 # =====================================================================
