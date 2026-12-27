@@ -15,6 +15,7 @@ from .importer import _fail_line, import_xlsx
 from .rds_writer import write_rds
 from .report import as_reporter, esc, fmt_n, fmt_size
 from .rules import BreedRules, use_rules
+from .schema import SchemaBaseline, describe, load_aliases
 
 @dataclass
 class Task:
@@ -114,6 +115,7 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
                  workers: int = 1, options: dict | None = None,
                  out_path: str | None = None, fmt: str = "rds",
                  rules: BreedRules | None = None,
+                 raw_out: bool = True, baseline: bool = True, aliases=None,
                  log=print, **legacy) -> tuple[pd.DataFrame, str | None]:
     """读取 -> 处理 -> 导出
 
@@ -122,7 +124,12 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
     skip / header_rows: "default" 用任务默认值, "auto" 自动识别, 或具体数字
     options: 传给处理函数的参数, 如母猪综合查询的 data_type / drop_missing_date
     rules:   品种品系判定规则; None = 内置默认
+    raw_out: 同时导出一份「原始合并」(读取合并后、没经过处理的完整数据), 文件名加「_原始合并」
+    baseline: 和上次处理时的表头比较, 不同就提醒; 处理完记下这次的表头
     log:     report.Reporter 或普通函数(如 print)
+
+    表头有变化时(多了 / 少了列、列名写法不同、单位不同、疑似改名), 合并时按同一列对齐并报告,
+    导出文件旁另写一份「_列变化记录.csv」。结果的 attrs["schema_alerts"] 是提醒的条目(没有就是空列表)。
     """
     rep = as_reporter(log)
     t0 = time.perf_counter()
@@ -169,12 +176,39 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
                       header_rows=header_rows, header_fill=header_fill,
                       file_col=None, sheet_col=None, path_col=tk.path_col,
                       workers=workers, verbose=True, on_error=on_error,
-                      required=tk.required, log=rep, summary=False, failures=failures)
+                      required=tk.required, log=rep, summary=False, failures=failures, aliases=aliases)
     if failures:
         rep.warn(f"{len(failures)} 个文件 / 工作表无法读取, 已跳过:",
                  [_fail_line(*x) for x in failures])
     t1 = time.perf_counter()
     rep.success(f"读取完成: {fmt_n(raw.shape[0])} 行 × {raw.shape[1]} 列", elapsed=t1 - t0)
+
+    # ---------------- 表头检查: 合并的文件之间 / 和上次相比 ----------------
+    info = raw.attrs.get("schema") or {}
+    alerts = [f"{'、'.join(who[:3])}{' 等' if len(who) > 3 else ''}：{'；'.join(lines)}"
+              for lines, who in info.get("diffs", [])]
+    changes = list(info.get("changes", []))
+    sb = None
+    if baseline:
+        sb = SchemaBaseline()
+        d, when = sb.compare(task, list(raw.columns), aliases or load_aliases(), ignore=[tk.path_col])
+        if d is not None and not d.empty():
+            lines = describe(d)
+            rep.danger(f"表头和上次处理时（{esc(when)}）不同, 请核对:", [esc(x) for x in lines])
+            alerts.append(f"和上次处理时（{when}）相比：{'；'.join(lines)}")
+            changes += [("和上次相比", "多出的列", c, "") for c in d.added]
+            changes += [("和上次相比", "缺少的列", c, "") for c in d.missing]
+            changes += [("和上次相比", "疑似改名（未合并）", a, b) for a, b in d.suspect]
+
+    # ---------------- 原始合并数据: 先写出, 处理出错时也留得下 ----------------
+    if out_path and raw_out and process:
+        root = os.path.splitext(out_path)[0] if os.path.splitext(out_path)[1].lower() in (".rds", ".csv") \
+            else out_path
+        with rep.step("写出原始合并数据（读取合并后、没经过处理）") as st:
+            rp = export_data(raw, root + "_原始合并" + EXPORT_FORMATS.get(fmt.lower(), ""), fmt)
+            st.done = (f"已导出原始合并数据 {{.file {esc(rp)}}} "
+                       f"{{.dim ({fmt_n(raw.shape[0])} 行 × {raw.shape[1]} 列, "
+                       f"{fmt_size(os.path.getsize(rp))})}}")
 
     # ---------------- 处理 ----------------
     if process:
@@ -199,10 +233,34 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
             written = export_data(df, out_path, fmt)
             st.done = (f"已导出 {{.file {esc(written)}}} "
                        f"{{.dim ({fmt_size(os.path.getsize(written))})}}")
+        stem = os.path.splitext(written)[0]
+        log_path = stem + "_列变化记录.csv"
+        if changes:
+            write_changes(log_path, changes)
+            rep.info(f"列变化记录: {{.file {esc(log_path)}}}")
+        elif os.path.exists(log_path):
+            try:
+                os.remove(log_path)                 # 上次留下的记录已经过时
+            except OSError:
+                pass
+    if sb is not None:
+        sb.update(task, list(raw.columns), ignore=[tk.path_col])
     rep.text("")
     if failures:
         rep.warn(f"有 {len(failures)} 个文件 / 工作表没有读取, 结果中不包含它们 (原因见「读取」部分)")
     rep.success(f"{{.strong 全部完成}}: {fmt_n(df.shape[0])} 行 × {df.shape[1]} 列",
                 elapsed=time.perf_counter() - t0)
     df.attrs["unread"] = [(p, sh, why) for p, sh, why in failures]
+    df.attrs["schema_alerts"] = alerts
+    if alerts:
+        rep.danger(f"注意：表头有变化（{len(alerts)} 处），结果已按同一列对齐，请核对（见上面「表头」的提醒）")
     return df, written
+
+
+def write_changes(path: str, changes: list):
+    """列变化记录: 哪个表、什么变化、哪一列、说明。UTF-8 BOM, Excel 能直接打开。"""
+    import csv
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["表", "变化", "列", "说明"])
+        w.writerows(changes)

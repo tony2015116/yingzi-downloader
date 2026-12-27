@@ -40,6 +40,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="母猪综合查询: 不删除关键日期缺失的记录")
     p.add_argument("--workers", type=int, default=1, help="并行读取进程数")
     p.add_argument("--on-error", default="warn", choices=["warn", "stop"])
+    p.add_argument("--no-raw", action="store_true",
+                   help="不另外导出「原始合并」数据(读取合并后、没经过处理); 默认会导出, 文件名加 _原始合并")
     p.add_argument("--judge", nargs="+", metavar="TEXT", help="品种品系判定, 如 --judge S332 托美")
     p.add_argument("--rules", metavar="JSON",
                    help="自定义品种品系规则文件(在界面「品种品系判定」页签中保存/导出); 默认用内置规则")
@@ -65,7 +67,8 @@ def run_cli(args) -> int:
                      header_rows=args.header_rows, header_fill=args.header_fill,
                      sheet=parse_sheet(args.sheet), on_error=args.on_error,
                      workers=args.workers, options=options,
-                     out_path=args.out, fmt=args.format, rules=rules, log=rep)
+                     out_path=args.out, fmt=args.format, rules=rules, log=rep,
+                     raw_out=not args.no_raw)
     except Exception as e:
         tb = traceback.format_exc()
         report_error(rep, e, log_file)

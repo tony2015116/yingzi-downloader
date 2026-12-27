@@ -1163,58 +1163,141 @@ def _sheet_title(path):
     return None
 
 
+def _header_labels(rows):
+    """表头几行 → 每列一个名字。只有一个格子有字的行当作大标题跳过；多级表头向右填充后用「_」连起来。"""
+    levels = [list(r) for r in rows if sum(1 for v in r if v not in (None, "")) > 1]
+    if not levels:
+        levels = [list(rows[-1])] if rows else []
+    width = max((len(r) for r in levels), default=0)
+    labels = []
+    for c in range(width):
+        parts = []
+        for k, r in enumerate(levels):
+            v = r[c] if c < len(r) else None
+            if v in (None, "") and k < len(levels) - 1:       # 上层合并单元格：沿用左边的
+                v = next((r[x] for x in range(min(c, len(r) - 1), -1, -1) if r[x] not in (None, "")), None)
+            if v not in (None, ""):
+                t = str(v).strip()
+                if not parts or parts[-1] != t:
+                    parts.append(t)
+        labels.append("_".join(parts) or f"（第 {c + 1} 列）")
+    return labels
+
+
+def _align_plan(paths):
+    """读各文件的表头，按列名（统一写法 / 列名对照）对齐到第 1 个文件。
+    返回 (各文件表头行数, 第 1 个文件的表头行, 输出列名, 每个文件「输出列 → 源列序号」或 None（和第 1 个相同）, 差异说明)。"""
+    import yz_xlsx
+    from fpf import schema
+    hes, heads, labels = [], [], []
+    for p in paths:
+        he = _header_end(p)
+        rows = []
+        for r_i, r in enumerate(yz_xlsx.iter_rows(p), 1):
+            if r_i > he:
+                break
+            rows.append(list(r))
+        hes.append(he)
+        heads.append(rows)
+        labels.append(_header_labels(rows))
+    if not paths:
+        return [], [], [], [], []
+    ref = labels[0]
+    if all(lb == ref for lb in labels):
+        return hes, heads[0], ref, [None] * len(paths), []
+    aliases = schema.load_aliases()
+    u = schema.unify(labels, [os.path.basename(p) for p in paths], aliases, ref=0)
+    out_cols = list(ref)
+    ident = {}
+    for c in ref:
+        ident.setdefault(schema.norm_key(u.renames[0].get(c, c)), out_cols.index(c))
+    maps, notes = [None], []
+    for i in range(1, len(paths)):
+        if labels[i] == ref:
+            maps.append(None)
+            continue
+        m = [None] * len(out_cols)
+        for src, c in enumerate(labels[i]):
+            name = u.renames[i].get(c, c)
+            k = schema.norm_key(name)
+            if k not in ident:                         # 第 1 个文件没有的列：加在最后
+                out_cols.append(name)
+                ident[k] = len(out_cols) - 1
+                m.append(None)
+            j = ident[k]
+            while len(m) <= j:
+                m.append(None)
+            if m[j] is None:
+                m[j] = src
+        maps.append(m)
+        lines = schema.describe(u.diffs[i])
+        if lines:
+            notes.append((os.path.basename(paths[i]), lines))
+    maps = [None if m is None else (m + [None] * (len(out_cols) - len(m))) for m in maps]
+    return hes, heads[0], out_cols, maps, notes
+
+
 @core.timed("合并分段文件")
-def merge_xlsx(paths, out):
-    """把几个结构相同的导出文件合并成一个：表头取第一个文件，后面的只追加数据行。返回合并后的数据行数。"""
+def merge_xlsx(paths, out, extra_titles=None, extra_values=None, default_title="Sheet1"):
+    """把几个导出文件合并成一个：表头取第一个文件，后面的文件**按列名**对齐后追加数据行
+    （列的顺序变了、多了 / 少了列、列名写法不同都能对上；对不上的列加在最后，并在日志里警告）。
+    extra_titles / extra_values：每个文件在末尾追加的固定列（如系谱的「查询场」「查询状态」）。返回数据行数。"""
     import openpyxl
     import yz_xlsx
     from openpyxl.cell import WriteOnlyCell
     from openpyxl.styles import Font, PatternFill, Alignment
     from openpyxl.utils import get_column_letter
+    extra_titles = list(extra_titles or [])
+    hes, head_rows, out_cols, maps, notes = _align_plan(paths)
+    for name, lines in notes:
+        log(f"警告：{name} 的表头和第 1 个文件不同，已按列名对齐合并：" + "；".join(lines))
+    width = len(out_cols)
+    ref_width = max((len(r) for r in head_rows), default=0)
     wb_out = openpyxl.Workbook(write_only=True)
-    ws_out = None
-    rows, header, renum = 0, None, False
+    ws_out = wb_out.create_sheet((_sheet_title(paths[0]) if paths else None) or default_title)
     bold, fill = Font(bold=True), PatternFill("solid", fgColor="F2F4F7")
+    renum = bool(head_rows) and bool(head_rows[-1]) and _n(head_rows[-1][0]) in ("序号", "#", "No.", "NO")
+    for r_i, r in enumerate(head_rows, 1):
+        last = r_i == len(head_rows)
+        r = list(r) + [None] * max(0, ref_width - len(r))
+        if last:
+            r += out_cols[len(r):] if width > len(r) else []
+            r += extra_titles
+            for c, v in enumerate(r, 1):
+                ws_out.column_dimensions[get_column_letter(c)].width = max(10, min(40, len(str(v or "")) * 2 + 2))
+            try:
+                ws_out.freeze_panes = f"A{len(head_rows) + 1}"
+            except Exception:
+                pass
+        else:
+            r += [None] * max(0, width - len(r)) + [""] * len(extra_titles)
+        cells = []
+        for v in r:
+            c = WriteOnlyCell(ws_out, value=v)
+            c.font, c.fill, c.alignment = bold, fill, Alignment(horizontal="center", vertical="center")
+            cells.append(c)
+        ws_out.append(cells)
+    rows = 0
     for i, p in enumerate(paths):
-        he = _header_end(p)
+        he, m = hes[i], maps[i]
+        tail = list(extra_values[i]) if extra_values else []
         try:
-            if ws_out is None:
-                ws_out = wb_out.create_sheet(_sheet_title(p) or "Sheet1")
             for r_i, r in enumerate(yz_xlsx.iter_rows(p), 1):
                 if r_i <= he:
-                    if i == 0:
-                        if r_i == he:
-                            header = [v for v in r]
-                            renum = bool(header) and _n(header[0]) in ("序号", "#", "No.", "NO")
-                            for c, v in enumerate(header, 1):
-                                ws_out.column_dimensions[get_column_letter(c)].width = \
-                                    max(10, min(40, len(str(v or "")) * 2 + 2))
-                            try:
-                                ws_out.freeze_panes = f"A{he + 1}"
-                            except Exception:
-                                pass
-                        cells = []
-                        for v in r:
-                            c = WriteOnlyCell(ws_out, value=v)
-                            c.font, c.fill, c.alignment = bold, fill, Alignment(horizontal="center", vertical="center")
-                            cells.append(c)
-                        ws_out.append(cells)
-                    elif r_i == he and header is not None:
-                        trim = lambda x: [str(v).strip() if v is not None else "" for v in x]
-                        if trim(r)[:len(header)] != trim(header)[:len(r)]:
-                            log(f"警告：第 {i + 1} 个文件的表头与第 1 个不一致，仍按列顺序合并，请核对")
                     continue
                 if not any(v not in (None, "") for v in r):
                     continue
                 r = list(r)
+                if m is not None:
+                    r = [r[s] if s is not None and s < len(r) else None for s in m]
+                elif extra_titles or width > len(r):
+                    r = (r + [None] * max(0, width - len(r)))[:max(width, len(r))]
                 rows += 1
                 if renum and r:
                     r[0] = rows                 # 「序号」各批都从 1 开始，合并后重新连续编号
-                ws_out.append(r)
+                ws_out.append(r + tail)
         except yz_xlsx.XlsxError as e:
             raise RuntimeError(f"读取 {os.path.basename(p)} 失败：{e}") from None
-    if ws_out is None:
-        ws_out = wb_out.create_sheet("Sheet1")
     wb_out.save(out)
     return rows
 

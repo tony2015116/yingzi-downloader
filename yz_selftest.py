@@ -130,7 +130,7 @@ def run(out):
             wb.active.append(["A002", "托美"])
             wb.save(src)
             df, out = run_pipeline([d], task="transfer", out_path=os.path.join(d, "猪只转移.rds"), fmt="rds",
-                                   log=lambda s: None)
+                                   log=lambda s: None, baseline=False)   # 不改用户的「上次表头」记录
             if len(df) != 2 or not out or os.path.getsize(out) < 50:
                 raise RuntimeError(f"整理结果不对：{len(df)} 行，文件 {out}")
         import pandas

@@ -88,10 +88,12 @@ class ProcessPage:
         self.nb.pack(fill="both", expand=True)
         self.tabs = {key: fg.TaskTab(self, self.nb, key, builder) for key, builder in fg.TAB_SPECS}
         self.breed = fg.BreedTab(self, self.nb)
+        self.alias = AliasTab(self, self.nb)
         for t in self.tabs.values():
             t.btn_run.configure(text="开始处理")
         self._frames = {k: t.frame for k, t in self.tabs.items()}
         self._frames["breed"] = self.breed.frame
+        self._frames["alias"] = self.alias.frame
         if self.cfg.get("tab_key") in self._frames:
             self.nb.select(self._frames[self.cfg["tab_key"]])
 
@@ -118,6 +120,122 @@ class ProcessPage:
 
     def busy(self):
         return any(t.running for t in self.tabs.values())
+
+
+class AliasTab:
+    """「列名对照」页签：平台改了列名时，在这里把新列名对到标准列名上，不用等新版本。"""
+
+    def __init__(self, page, nb):
+        import tkinter as tk
+        from tkinter import ttk
+        from fpf import schema
+        from fpf.cleaning import SELECT_MAP
+        from fpf import transfer
+        self.page, self.schema = page, schema
+        self.table = schema.load_aliases()
+        self.frame = f = ttk.Frame(nb, padding=(12, 10))
+        nb.add(f, text="  列名对照  ")
+        f.columnconfigure(0, weight=1)
+        f.rowconfigure(2, weight=1)
+        ttk.Label(f, style="Hint.TLabel", wraplength=page.ui.px(900), justify="left", text=(
+            "合并和处理时，列名会先统一写法再比较：全角或半角括号、空格、单位（如「（kg）」「(头)」）的差别自动认作同一列。"
+            "平台把列改了名字时（例如「活仔」改成「活仔数」），在这里加一条对照，处理时就按标准列名使用。"
+            "自带的对照显示为灰色，不能删除；自己加的保存在本机。")).grid(row=0, column=0, sticky="w")
+        bar = ttk.Frame(f)
+        bar.grid(row=1, column=0, sticky="ew", pady=(10, 6))
+        ttk.Label(bar, text="标准列名").pack(side="left")
+        names = sorted({src for _, src in SELECT_MAP} | set(transfer.REQUIRED) | set(schema.BUILTIN_ALIASES))
+        self.canon = tk.StringVar()
+        ttk.Combobox(bar, textvariable=self.canon, values=names, width=28).pack(side="left", padx=(6, 14))
+        ttk.Label(bar, text="平台现在的列名").pack(side="left")
+        self.alias_var = tk.StringVar()
+        ttk.Entry(bar, textvariable=self.alias_var, width=28).pack(side="left", padx=(6, 10))
+        ttk.Button(bar, text="添加对照", command=self._add).pack(side="left")
+        ttk.Button(bar, text="删除选中", command=self._delete).pack(side="left", padx=(6, 0))
+        box = ttk.Frame(f)
+        box.grid(row=2, column=0, sticky="nsew")
+        box.columnconfigure(0, weight=1)
+        box.rowconfigure(0, weight=1)
+        self.tree = ttk.Treeview(box, columns=("canon", "alias", "src"), show="headings", selectmode="extended")
+        for col, title in (("canon", "标准列名"), ("alias", "也认作这一列"), ("src", "来源")):
+            self.tree.heading(col, text=title, anchor="w")
+        page.ui.register_tree(self.tree, {"canon": 260, "alias": 320, "src": 90})
+        self.tree.tag_configure("builtin", foreground="#888888")
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        sb = ttk.Scrollbar(box, orient="vertical", command=self.tree.yview)
+        sb.grid(row=0, column=1, sticky="ns")
+        self.tree.configure(yscrollcommand=sb.set)
+        test = ttk.Frame(f)
+        test.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        ttk.Label(test, text="试一试：输入一个列名").pack(side="left")
+        self.test_var = tk.StringVar()
+        e = ttk.Entry(test, textvariable=self.test_var, width=34)
+        e.pack(side="left", padx=(6, 10))
+        self.test_out = ttk.Label(test, style="Hint.TLabel")
+        self.test_out.pack(side="left")
+        self.test_var.trace_add("write", lambda *a: self._test())
+        self._fill()
+
+    def _fill(self):
+        self.tree.delete(*self.tree.get_children())
+        for canon, alist in sorted(self.table.user.items()):
+            for a in alist:
+                self.tree.insert("", "end", values=(canon, a, "自己加的"))
+        for canon, alist in sorted(self.table.builtin.items()):
+            for a in alist:
+                self.tree.insert("", "end", values=(canon, a, "自带"), tags=("builtin",))
+
+    def _save(self):
+        from tkinter import messagebox
+        try:
+            self.schema.save_aliases(self.table)
+        except OSError as e:
+            messagebox.showerror("列名对照", f"保存失败：{e}", parent=self.frame)
+
+    def _add(self):
+        from tkinter import messagebox
+        canon, alias = self.canon.get().strip(), self.alias_var.get().strip()
+        if not canon or not alias:
+            messagebox.showwarning("列名对照", "请填写标准列名和平台现在的列名", parent=self.frame)
+            return
+        other = self.table.canonical(alias)
+        if other and other != canon:
+            if not messagebox.askyesno("列名对照", f"「{alias}」现在对应的是「{other}」，改为对应「{canon}」吗？",
+                                       parent=self.frame):
+                return
+            for k in list(self.table.user):
+                self.table.user[k] = [a for a in self.table.user[k]
+                                      if self.schema.norm_key(a) != self.schema.norm_key(alias)]
+        self.table.add(canon, alias)
+        self._save()
+        self.alias_var.set("")
+        self._fill()
+
+    def _delete(self):
+        for iid in self.tree.selection():
+            canon, alias, src = self.tree.item(iid, "values")
+            if src != "自带" and canon in self.table.user:
+                self.table.user[canon] = [a for a in self.table.user[canon] if a != alias]
+                if not self.table.user[canon]:
+                    del self.table.user[canon]
+        self.table = self.schema.AliasTable(self.table.user)
+        self._save()
+        self._fill()
+
+    def _test(self):
+        name = self.test_var.get().strip()
+        if not name:
+            self.test_out.configure(text="")
+            return
+        sc = self.schema
+        canon = self.table.canonical(name)
+        unit = sc.unit_of(name)
+        txt = f"统一写法：{sc.norm_key(name)}" + (f"；单位：{unit}" if unit else "")
+        txt += f"；认作「{canon}」" if canon else "；对照表里没有（按统一写法和其他文件比较）"
+        self.test_out.configure(text=txt)
+
+    def config(self):
+        return {}
 
 
 # ---------------------------------------------------------------------------- 下载后整理
@@ -169,8 +287,9 @@ def plan_after(kind, items):
     return out
 
 
-def after_download(kind, items, log):
-    """把本次下载的文件整理成 .rds（或「数据处理」页里选的格式）。log(一行文字)。返回生成的文件列表。"""
+def after_download(kind, items, log, alerts=None):
+    """把本次下载的文件整理成 .rds（或「数据处理」页里选的格式），同时导出一份没经过处理的「原始合并」数据。
+    log(一行文字)。返回生成的文件列表；表头有变化时把提醒追加到 alerts。"""
     jobs = plan_after(kind, items)
     if not jobs:
         return []
@@ -197,6 +316,8 @@ def after_download(kind, items, log):
                                      rules=rules, options=options, log=rep)
             if path:
                 written.append(path)
+            if alerts is not None:
+                alerts += [f"{os.path.basename(out)}：{a}" for a in _df.attrs.get("schema_alerts") or []]
         except Exception as e:
             first = str(e).splitlines()[0] if str(e) else type(e).__name__
             log(f"整理失败（下载的文件不受影响）：{first}")

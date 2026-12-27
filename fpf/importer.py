@@ -273,7 +273,8 @@ def _trailing_trim(rows: list[list]) -> list[list]:
 def detect_header_from_rows(rows: list[list], merges, required: Sequence[str],
                             header_sep: str = "_", max_skip: int = 3, max_rows: int = 3):
     """尝试 skip=0..max_skip, header_rows=1..max_rows, 返回匹配必需列最多的 (skip, header_rows, 命中数)"""
-    req = set(required)
+    from .schema import norm_key
+    req = {norm_key(r) for r in required}         # 按统一写法比较：括号全角半角、单位不同也算命中
     best = (0, 1, -1)
     for hr in range(1, max_rows + 1):
         for sk in range(0, max_skip + 1):
@@ -284,7 +285,7 @@ def detect_header_from_rows(rows: list[list], merges, required: Sequence[str],
                 names = _repair_unique_readxl([_cell_text(v) for v in hdr[0]])
             else:
                 names = _combine_headers(hdr, header_sep, "right", merges, first_row=sk)
-            hit = len(req & set(names))
+            hit = len(req & {norm_key(x) for x in names})
             if hit > best[2]:
                 best = (sk, hr, hit)
     return best
@@ -470,6 +471,52 @@ def _align_col_types(tables: list[pd.DataFrame], labels: list[str], rep: Reporte
 # ----------------------------------------------------------------------------
 # 对外接口
 # ----------------------------------------------------------------------------
+def unify_tables(tables: list[pd.DataFrame], labels: list[str], ignore: list, rep: Reporter,
+                 aliases=None) -> dict:
+    """合并前把各表的列名统一（写法不同、对照表认作同一列的改成同一个名字），单位不同的数值列换算；
+    和参照表（最后一个，通常是最新的文件）不一样的地方都报告出来。返回给调用方的记录。"""
+    from .schema import load_aliases, unify, unit_factor, describe
+    aliases = aliases if aliases is not None else load_aliases()
+    info = {"labels": labels, "diffs": [], "ref": None, "changes": []}
+    if not tables:
+        return info
+    u = unify([list(t.columns) for t in tables], labels, aliases, ignore=ignore)
+    info["ref"] = labels[u.ref]
+    for i, t in enumerate(tables):
+        if u.renames[i]:
+            t.rename(columns=u.renames[i], inplace=True)
+            for a, b in u.renames[i].items():
+                info["changes"].append((labels[i], "按同一列合并", a, b))
+        for col, (src, dst) in u.units[i].items():
+            f = unit_factor(src, dst)
+            if f is not None and col in t.columns and pd.api.types.is_numeric_dtype(t[col]):
+                t[col] = t[col] * f
+                info["changes"].append((labels[i], "单位换算", col, f"{src} → {dst}（×{f:g}）"))
+            else:
+                info["changes"].append((labels[i], "单位不同（未换算）", col, f"{src or '无'} / {dst or '无'}"))
+        for a, b in u.diffs[i].suspect:
+            info["changes"].append((labels[i], "疑似改名（未合并）", a, b))
+        for c in u.diffs[i].added:
+            info["changes"].append((labels[i], "多出的列", c, ""))
+        for c in u.diffs[i].missing:
+            info["changes"].append((labels[i], "缺少的列", c, ""))
+    # 报告：差别一样的表放在一起说
+    groups: dict = {}
+    for i, d in enumerate(u.diffs):
+        if i == u.ref or d.empty():
+            continue
+        groups.setdefault(tuple(describe(d)), []).append(labels[i])
+    info["diffs"] = [(list(k), v) for k, v in groups.items()]
+    if groups:
+        n_diff = sum(len(v) for v in groups.values())
+        rep.danger(f"表头不一致：{n_diff} 个表和「{esc(labels[u.ref])}」（作为参照，通常是最新的文件）不同，"
+                   f"请核对（详细见导出文件旁的「列变化记录」）")
+        for lines, who in groups.items():
+            names = "、".join(esc(w) for w in who[:3]) + (f" 等 {len(who)} 个表" if len(who) > 3 else "")
+            rep.warn(names, [esc(x) for x in lines])
+    return info
+
+
 def _strip_ext(name: str) -> str:
     return re.sub(r"(?<=[^/\\.])\.[^./\\]+$", "", name)
 
@@ -562,7 +609,8 @@ def import_xlsx(file: str | Sequence[str],
                 required: Sequence[str] | None = None,
                 log=print,
                 summary: bool = True,
-                failures: list | None = None):
+                failures: list | None = None,
+                aliases=None):
     """读取一个或多个 xlsx, 参数含义与 mintyr::import_xlsx 相同。
 
     combine=True 返回一个 DataFrame; combine=False 返回 {"<文件名>_<表名>": DataFrame}
@@ -695,11 +743,16 @@ def import_xlsx(file: str | Sequence[str],
             d[sheet_col] = t["sheet"]
         if path_col:
             d[path_col] = t["full"]
-    _align_col_types(results, [f"{os.path.basename(t['path'])} › {t['sheet']}" for t in tasks], rep)
+    labels = [f"{os.path.basename(t['path'])} › {t['sheet']}" for t in tasks]
+    schema_info = unify_tables(results, labels, [c for c in (file_col, sheet_col, path_col) if c], rep,
+                               aliases=aliases)
+    _align_col_types(results, labels, rep)
     results = [d for d in results if d.shape[1] > 0]
     if not results:
         return pd.DataFrame()
     out = pd.concat(results, ignore_index=True, sort=False) if len(results) > 1 else results[0]
     front = [c for c in (file_col, sheet_col, path_col) if c and c in out.columns]
     out = out[front + [c for c in out.columns if c not in front]]
-    return out.reset_index(drop=True)
+    out = out.reset_index(drop=True)
+    out.attrs["schema"] = schema_info
+    return out

@@ -89,7 +89,12 @@ def process_transfer(raw: pd.DataFrame, file_col: str = "_file", verbose: bool =
                      log=print, **_) -> pd.DataFrame:
     rep = as_reporter(log if verbose else None)
 
-    missing = [c for c in REQUIRED + [file_col] if c not in raw.columns]
+    from .schema import require
+    rename, missing = require(raw.columns, REQUIRED)       # 列名写法不同 / 平台改名也能认出
+    if rename:
+        raw = raw.rename(columns=rename)
+        rep.info("列名写法和标准不同, 已按同一列处理: " + esc("、".join(f"「{a}」→「{b}」" for a, b in rename.items())))
+    missing += [c for c in [file_col] if c not in raw.columns]
     if missing:
         raise ValueError("猪只转移数据缺少必需列, 请检查文件是否为猪只转移导出、标题是否在第 1 行:\n"
                          + "\n".join(f"  - {m}" for m in missing))

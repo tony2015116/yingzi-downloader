@@ -705,6 +705,19 @@ class App:
         self._build_log(self.paned)
         self._build_bottom_bar(outer)
 
+    def _schema_alert(self, alerts):
+        """下载后整理时发现表头有变化：日志里标红，界面弹窗提醒（定时下载不弹窗，只写日志）。"""
+        for a in alerts:
+            self._append_log("警告：表头有变化 — " + a)
+        if self.exit_when_done:
+            return
+        text = "\n".join("· " + a for a in alerts[:5]) + (f"\n… 还有 {len(alerts) - 5} 处" if len(alerts) > 5 else "")
+        self.root.after(200, lambda: messagebox.showwarning(
+            "表头有变化",
+            "平台导出的表头和以前不同。已按同一列对齐整理，请核对：\n\n" + text
+            + "\n\n详细见 .rds 旁边的「列变化记录.csv」；确认是改名的列可在「数据处理 → 列名对照」里加一条。",
+            parent=self.root))
+
     def _after_check(self, row, kind):
         """「下载后整理成 R 文件」：这个功能的任务下载完，把本次的文件用「数据处理」页的设置整理成 .rds。"""
         if not hasattr(self, "after_vars"):
@@ -2706,8 +2719,11 @@ class App:
                 self.msg_q.put(("note", "正在整理成 R 文件 …"))
                 try:
                     import app_fpf
+                    alerts = []
                     for kind, items in got.items():
-                        app_fpf.after_download(kind, items, core.log)
+                        app_fpf.after_download(kind, items, core.log, alerts)
+                    if alerts:
+                        self.msg_q.put(("schema_alert", alerts))
                 except Exception as e:
                     core.log(f"整理成 R 文件失败（下载的文件不受影响）：{type(e).__name__}: {e}")
             self.msg_q.put(("done", n_ok, total))
@@ -2776,6 +2792,8 @@ class App:
                     self._on_status(*payload)
                 elif kind == "note":
                     self.status_var.set(payload[0])
+                elif kind == "schema_alert":
+                    self._schema_alert(payload[0])
                 elif kind == "progress":
                     n, total, unit = payload
                     if self.cur_task is not None:

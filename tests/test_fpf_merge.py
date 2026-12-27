@@ -44,7 +44,10 @@ def test_plan_unknown_kind_or_nothing():
 
 @pytest.fixture
 def no_user_cfg(monkeypatch, tmp_path):
+    from fpf import schema
     monkeypatch.setattr(app_fpf, "CONFIG_PATH", str(tmp_path / "cfg.json"))
+    monkeypatch.setattr(schema, "ALIAS_PATH", str(tmp_path / "alias.json"))
+    monkeypatch.setattr(schema, "BASELINE_PATH", str(tmp_path / "baseline.json"))
 
 
 def test_after_download_transfer_and_archive(tmp_path, no_user_cfg):
@@ -55,6 +58,7 @@ def test_after_download_transfer_and_archive(tmp_path, no_user_cfg):
     lines = []
     out = app_fpf.after_download("transfer", [({"name": "金沙一场_202601"}, str(t))], lines.append)
     assert len(out) == 1 and out[0].endswith(".rds") and os.path.getsize(out[0]) > 50
+    assert os.path.exists(out[0][:-4] + "_原始合并.rds")              # 另有一份没经过处理的合并数据
     assert os.path.dirname(out[0]) == str(t)
     assert any("跳过 1 个文件名不符合规则" in ln for ln in lines)
 

@@ -451,14 +451,20 @@ class TaskTab:
             write_log_file(log_path_for(written), file_sink.lines)
             self.msgq.put(("out", written))
             unread = df.attrs.get("unread") or []
+            alerts = df.attrs.get("schema_alerts") or []
             info = f"{df.shape[0]:,} 行 × {df.shape[1]} 列\n{written}"
+            if alerts:
+                info += ("\n\n⚠ 表头有变化，已按同一列对齐，请核对：\n"
+                         + "\n".join("· " + a for a in alerts[:4])
+                         + (f"\n… 还有 {len(alerts) - 4} 处" if len(alerts) > 4 else "")
+                         + "\n\n详细见导出文件旁的「列变化记录.csv」")
             if unread:
                 names = "\n".join(os.path.basename(p) + (f" [{sh}]" if sh else "")
                                   for p, sh, _ in unread[:5])
                 more = f"\n… 还有 {len(unread) - 5} 个" if len(unread) > 5 else ""
                 info += (f"\n\n注意: 有 {len(unread)} 个文件 / 工作表无法读取, 结果中不包含:\n"
                          f"{names}{more}\n\n原因见下方日志")
-            self.msgq.put(("done", (True, info, bool(unread))))
+            self.msgq.put(("done", (True, info, bool(unread) or bool(alerts))))
         except Exception as e:
             tb = traceback.format_exc()
             report_error(rep, e, log_file)

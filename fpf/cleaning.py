@@ -502,6 +502,10 @@ SELECT_MAP = [
     ("转入场", "离场信息_转入场"),
 ]
 
+# 必需列：缺了就停下（缺了结果没有意义）；其余列缺了填空值并提醒
+REQUIRED_SRC = {"猪场", "国标编码", "品种", "品系", "出生日期",
+                "配种信息_配种日期", "分娩信息_分娩日期", "断奶信息_断奶日期"}
+
 INT_COLS = ["总产仔数", "活仔", "健仔", "死胎", "木乃伊", "断配间距", "断奶头数",
             "分娩胎次", "首配日龄", "配种结果天数"]
 
@@ -534,14 +538,33 @@ def clean_production_data(raw: pd.DataFrame, data_type: str = "all",
         raise ValueError(f"data_type 只能是 {DATA_TYPES}")
 
     # ---------------- Step 1. 字段选择 + 基础清洗 ----------------
-    missing = [src for _, src in SELECT_MAP if src not in raw.columns]
+    # 列名按统一写法 / 列名对照表找（括号全角半角、加了单位、平台改名都能认出）；
+    # 必需列找不到就停下并给出相似的列，可选列找不到填空值并提醒。
+    from .schema import load_aliases, resolve
+    found = resolve([src for _, src in SELECT_MAP], list(raw.columns), load_aliases())
+    missing = [src for _, src in SELECT_MAP if found[src].found is None and src in REQUIRED_SRC]
     if missing:
+        lines = []
+        for m in missing[:6]:
+            cand = found[m].candidates
+            lines.append(f"  - {m}" + (f"（相似的列：{'、'.join(cand)}；确认是同一列的话在「列名对照」里加一条）"
+                                       if cand else ""))
         raise ValueError(f"原始数据缺少 {len(missing)} 个必需列, 请检查文件是否为综合选择查询导出, "
-                         f"或手动设置跳过行数 / 标题行数:\n"
-                         + "\n".join(f"  - {m}" for m in missing[:6])
+                         f"或手动设置跳过行数 / 标题行数:\n" + "\n".join(lines)
                          + (f"\n  - … 还有 {len(missing) - 6} 列" if len(missing) > 6 else ""))
-    df = raw[[src for _, src in SELECT_MAP]].copy()
-    df.columns = [dst for dst, _ in SELECT_MAP]
+    other = [(src, m) for src, m in found.items() if m.how in ("norm", "alias")]
+    if other:
+        rep.info(f"有 {len(other)} 列的列名写法和标准不同, 已按同一列处理:",
+                 [esc(f"「{m.found}」→「{src}」") for src, m in other[:8]]
+                 + ([f"… 还有 {len(other) - 8} 列"] if len(other) > 8 else []))
+    lost = [src for _, src in SELECT_MAP if found[src].found is None]
+    if lost:
+        rep.warn(f"缺少 {len(lost)} 个非必需列, 结果里这些列为空值:",
+                 [esc(x + (f"（相似的列：{'、'.join(found[x].candidates)}）" if found[x].candidates else ""))
+                  for x in lost])
+    df = pd.DataFrame({dst: (raw[found[src].found].copy() if found[src].found is not None
+                             else pd.Series([None] * len(raw), index=raw.index, dtype="object"))
+                       for dst, src in SELECT_MAP})
 
     n0 = len(df)
     df = df.drop_duplicates(keep="first").reset_index(drop=True)
