@@ -34,14 +34,17 @@ def id_column(columns) -> str | None:
     return None
 
 
-def merge_latest(raw: pd.DataFrame, verbose: bool = False, log=print, path_col: str = "_file", **_) -> pd.DataFrame:
+def merge_latest(raw: pd.DataFrame, verbose: bool = False, log=print, path_col: str = "_file",
+                 dedupe: bool = True, **_) -> pd.DataFrame:
     """合并后去重：同一个体（国标编码）保留最后一个文件（最新下载）里的记录；
     找不到国标编码列时只去掉完全相同的行。输入的文件要按下载先后排好（最新的在最后）。"""
     rep = as_reporter(log if verbose else None)
     df = raw.copy()
     idc = id_column(df.columns)
     n0 = len(df)
-    if idc is not None:
+    if not dedupe:
+        rep.info("不去重: 保留所有文件的全部记录")
+    elif idc is not None:
         key = df[idc].astype("string").str.strip().str.upper()
         has = key.notna() & (key != "")
         dup = has & key.duplicated(keep="last")

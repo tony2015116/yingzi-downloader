@@ -455,6 +455,8 @@ def after_download(kind, root, log, alerts=None, force=False):
             log(f"{os.path.basename(out)}：没有新下载的数据，沿用上次整理的结果")
             continue
         options = {}
+        if task in _MERGE_ONLY:
+            options = {"dedupe": bool(cfg.get(task, {}).get("dedupe", True))}
         if task == "sow":
             options = {"data_type": label, "drop_missing_date": st["drop_missing_date"]}
         log(f"整理成 R 文件：{os.path.basename(out)}（合并「{os.path.basename(root)}」里的 {len(files)} 个文件）")

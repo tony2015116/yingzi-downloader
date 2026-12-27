@@ -243,3 +243,16 @@ def test_id_column_skips_parents():
     assert id_column(["序号", "父亲国标编码", "国标编码"]) == "国标编码"
     assert id_column(["序号", "母亲国标号", "个体国标"]) == "个体国标"
     assert id_column(["序号", "耳号"]) is None
+
+
+def test_merge_only_tab_options(tmp_path):
+    """数据处理页的遗传性状 / 育种值 / 系谱页签：文件按修改时间读，可关闭去重。"""
+    from fpf.pipeline import run_pipeline
+    d = tmp_path / "育种值"
+    new = _xlsx(str(d / "a" / "育种值_按个体_国标1个.xlsx"), [["国标编码", "TPI"], ["A", 9]])
+    old = _xlsx(str(d / "b" / "育种值_按个体_国标2个.xlsx"), [["国标编码", "TPI"], ["A", 1], ["B", 2]])
+    _touch(old, time.time() - 3600)                                     # 名字排在后面，但下载得早
+    df, _ = run_pipeline([str(d)], task="ebv", log=lambda s: None, baseline=False)
+    assert df.set_index("国标编码")["TPI"].to_dict() == {"A": 9, "B": 2}        # 保留新下载的 A
+    df, _ = run_pipeline([str(d)], task="ebv", options={"dedupe": False}, log=lambda s: None, baseline=False)
+    assert len(df) == 3

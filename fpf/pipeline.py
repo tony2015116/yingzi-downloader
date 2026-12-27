@@ -32,6 +32,7 @@ class Task:
     file_filter: Callable | None = None   # 文件名筛选: filter(文件名) -> bool; 不符合的不读取
     filter_hint: str = ""                 # 筛选规则说明(用于提示)
     sheet: str = "1"                      # 默认读取的工作表: "1" = 第一个(下载的文件后面可能有说明表); "" = 全部
+    by_time: bool = False                 # True: 文件按修改时间先后读取(最新的在最后; 只合并的任务去重时保留最新)
 
 
 TASKS = {
@@ -49,13 +50,13 @@ TASKS = {
                     file_filter=lambda name: archive.parse_archive_filename(name) is not None,
                     filter_hint=archive.FILENAME_PATTERN_HINT),
     # 下面三种没有清洗规则：只合并（按列名对齐、同一个体保留最新下载的记录），供「下载后整理」用
-    "genetic": Task("genetic", "遗传性状查询", merge_only.merge_latest, required=merge_only.ID_HINTS,
+    "genetic": Task("genetic", "遗传性状查询", merge_only.merge_latest, required=merge_only.ID_HINTS, by_time=True,
                     default_out="遗传性状_合并", file_filter=lambda name: name.startswith("遗传性状_"),
                     filter_hint="遗传性状_….xlsx"),
-    "ebv": Task("ebv", "育种值查询", merge_only.merge_latest, required=merge_only.ID_HINTS,
+    "ebv": Task("ebv", "育种值查询", merge_only.merge_latest, required=merge_only.ID_HINTS, by_time=True,
                 default_out="育种值_合并", file_filter=lambda name: name.startswith("育种值_"),
                 filter_hint="育种值_….xlsx"),
-    "pedigree": Task("pedigree", "系谱查询", merge_only.merge_latest, required=merge_only.ID_HINTS,
+    "pedigree": Task("pedigree", "系谱查询", merge_only.merge_latest, required=merge_only.ID_HINTS, by_time=True,
                      default_out="系谱_合并", file_filter=lambda name: name.startswith("系谱_"),
                      filter_hint="系谱_….xlsx"),
 }
@@ -183,6 +184,8 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
         if not keep:
             raise ValueError(f"没有文件名符合规则的文件, 文件名应为:\n  - {tk.filter_hint}")
         files = keep
+    if tk.by_time:
+        files = sorted(files, key=lambda f: (os.path.getmtime(f), f))
     if split_type:
         return _run_split_by_type(files, task=task, process=process,
                                   skip="auto" if skip is None else skip,
