@@ -115,7 +115,7 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
                  workers: int = 1, options: dict | None = None,
                  out_path: str | None = None, fmt: str = "rds",
                  rules: BreedRules | None = None,
-                 raw_out: bool = True, baseline: bool = True, aliases=None,
+                 full_out: bool = True, baseline: bool = True, aliases=None,
                  log=print, **legacy) -> tuple[pd.DataFrame, str | None]:
     """读取 -> 处理 -> 导出
 
@@ -124,7 +124,8 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
     skip / header_rows: "default" 用任务默认值, "auto" 自动识别, 或具体数字
     options: 传给处理函数的参数, 如母猪综合查询的 data_type / drop_missing_date
     rules:   品种品系判定规则; None = 内置默认
-    raw_out: 同时导出一份「原始合并」(读取合并后、没经过处理的完整数据), 文件名加「_原始合并」
+    full_out: 同时导出一份「完整合并」数据(文件名加「_完整合并」): 和处理结果同样的行、处理过的列名和值,
+             再加上原始数据里没选用的其他列, 一列不删。处理结果本身已含所有列的任务(猪只转移、母猪档案)不另外导出
     baseline: 和上次处理时的表头比较, 不同就提醒; 处理完记下这次的表头
     log:     report.Reporter 或普通函数(如 print)
 
@@ -200,16 +201,6 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
             changes += [("和上次相比", "缺少的列", c, "") for c in d.missing]
             changes += [("和上次相比", "疑似改名（未合并）", a, b) for a, b in d.suspect]
 
-    # ---------------- 原始合并数据: 先写出, 处理出错时也留得下 ----------------
-    if out_path and raw_out and process:
-        root = os.path.splitext(out_path)[0] if os.path.splitext(out_path)[1].lower() in (".rds", ".csv") \
-            else out_path
-        with rep.step("写出原始合并数据（读取合并后、没经过处理）") as st:
-            rp = export_data(raw, root + "_原始合并" + EXPORT_FORMATS.get(fmt.lower(), ""), fmt)
-            st.done = (f"已导出原始合并数据 {{.file {esc(rp)}}} "
-                       f"{{.dim ({fmt_n(raw.shape[0])} 行 × {raw.shape[1]} 列, "
-                       f"{fmt_size(os.path.getsize(rp))})}}")
-
     # ---------------- 处理 ----------------
     if process:
         rep.h1(f"处理: {tk.name}")
@@ -218,8 +209,9 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
         else:
             when = f", 保存于 {esc(rules.saved_at)}" if rules.saved_at else ""
             rep.info(f"品种品系规则: {{.strong 自定义}} ({esc(rules.summary())}{when})")
+        full: list = []
         with use_rules(rules):
-            df = tk.func(raw, verbose=True, log=rep, **options)
+            df = tk.func(raw, verbose=True, log=rep, full_out=full, **options)
         t2 = time.perf_counter()
         rep.success(f"处理完成: {fmt_n(df.shape[0])} 行 × {df.shape[1]} 列", elapsed=t2 - t1)
     else:
@@ -234,6 +226,15 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
             st.done = (f"已导出 {{.file {esc(written)}}} "
                        f"{{.dim ({fmt_size(os.path.getsize(written))})}}")
         stem = os.path.splitext(written)[0]
+        if full_out and process:
+            if full:
+                with rep.step("写出完整合并数据（处理过、不删列）") as st:
+                    fp = export_data(full[0], stem + "_完整合并" + EXPORT_FORMATS[fmt.lower()], fmt)
+                    st.done = (f"已导出完整合并数据 {{.file {esc(fp)}}} "
+                               f"{{.dim ({fmt_n(full[0].shape[0])} 行 × {full[0].shape[1]} 列, "
+                               f"{fmt_size(os.path.getsize(fp))})}}")
+            else:
+                rep.info(f"{tk.name}的处理结果本身就保留了所有列, 不另外导出完整合并数据")
         log_path = stem + "_列变化记录.csv"
         if changes:
             write_changes(log_path, changes)

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""表头变化时的稳健性：多几列、改括号、加单位、换顺序、平台改名、单位不同；合并时提醒；原始合并数据。"""
+"""表头变化时的稳健性：多几列、改括号、加单位、换顺序、平台改名、单位不同；合并时提醒；完整合并数据。"""
 
 import csv
 import datetime
@@ -185,7 +185,7 @@ def test_merge_months_alert_raw_and_change_log(tmp_path):
     df, written = run_pipeline([str(src)], task="sow", out_path=out, log=lambda s: None)
     assert len(df) == 9
     assert df.attrs["schema_alerts"] and "2026-01.xlsx" in df.attrs["schema_alerts"][0]
-    raw_path = str(tmp_path / "结果" / "母猪_原始合并.rds")
+    raw_path = str(tmp_path / "结果" / "母猪_完整合并.rds")
     assert os.path.getsize(raw_path) > 100
     with open(str(tmp_path / "结果" / "母猪_列变化记录.csv"), encoding="utf-8-sig") as f:
         rec = list(csv.reader(f))
@@ -195,16 +195,24 @@ def test_merge_months_alert_raw_and_change_log(tmp_path):
     assert not any("活仔数" in c for c in df.columns)
 
 
-def test_raw_merged_data_is_unprocessed(tmp_path):
+def test_full_merged_data_keeps_all_columns(tmp_path):
     src = tmp_path / "下载"
     src.mkdir()
-    _write(str(src / "m.xlsx"), _std_header() + ["额外列"], _sow_rows(3))
-    lines = []
+    rows = _sow_rows(4)
+    rows.append(dict(rows[0]))                                      # 一条完全重复的记录：处理时会删掉
+    for k, r in enumerate(rows):
+        r["额外列"] = f"e{k}"
+        r["猪场类型"] = "原始的值"                                    # 和处理后新增的列同名
+    _write(str(src / "m.xlsx"), _std_header() + ["额外列", "猪场类型"], rows)
     df, written = run_pipeline([str(src)], task="sow", out_path=str(tmp_path / "x.csv"), fmt="csv",
-                               log=lines.append, baseline=False)
-    raw = pd.read_csv(str(tmp_path / "x_原始合并.csv"), encoding="utf-8-sig")
-    assert "额外列" in raw.columns and "额外列" not in df.columns and len(raw) == 3
-    assert "配种信息_配种日期" in raw.columns          # 原始列名，没经过处理
+                               log=lambda s: None, baseline=False)
+    full = pd.read_csv(str(tmp_path / "x_完整合并.csv"), encoding="utf-8-sig")
+    assert len(full) == len(df) == 4                                # 行和处理结果相同
+    assert list(full.columns[:df.shape[1]]) == list(df.columns)     # 处理过的列在前、列名相同
+    assert list(full["额外列"]) == ["e0", "e1", "e2", "e3"]          # 没选用的列接在后面，行对得上
+    assert "猪场类型_原始" in full.columns and "配种信息_配种日期" not in full.columns
+    main = pd.read_csv(written, encoding="utf-8-sig")
+    assert "额外列" not in main.columns                              # 处理结果本身不变
 
 
 def test_baseline_alert_between_runs(tmp_path):

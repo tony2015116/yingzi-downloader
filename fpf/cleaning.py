@@ -502,6 +502,8 @@ SELECT_MAP = [
     ("转入场", "离场信息_转入场"),
 ]
 
+_RID = "\u0000row"          # 内部用的行号列
+
 # 必需列：缺了就停下（缺了结果没有意义）；其余列缺了填空值并提醒
 REQUIRED_SRC = {"猪场", "国标编码", "品种", "品系", "出生日期",
                 "配种信息_配种日期", "分娩信息_分娩日期", "断奶信息_断奶日期"}
@@ -532,7 +534,9 @@ def _date_to_str(s: pd.Series) -> pd.Series:
 
 def clean_production_data(raw: pd.DataFrame, data_type: str = "all",
                           drop_missing_date: bool = True, verbose: bool = False,
-                          log=print) -> pd.DataFrame:
+                          log=print, full_out: list | None = None, **_) -> pd.DataFrame:
+    """full_out: 传入列表时, 追加一份「完整合并」数据: 和返回结果同样的行、同样处理过的列,
+    再加上原始数据里没选用的其他列(不删列)。返回结果本身不变。"""
     rep = as_reporter(log if verbose else None)
     if data_type not in DATA_TYPES:
         raise ValueError(f"data_type 只能是 {DATA_TYPES}")
@@ -565,9 +569,12 @@ def clean_production_data(raw: pd.DataFrame, data_type: str = "all",
     df = pd.DataFrame({dst: (raw[found[src].found].copy() if found[src].found is not None
                              else pd.Series([None] * len(raw), index=raw.index, dtype="object"))
                        for dst, src in SELECT_MAP})
+    # 每行记下来自原始数据的第几行(最后去掉), 用来给「完整合并」数据接回没选用的列
+    sel_cols = list(df.columns)
+    df[_RID] = np.arange(len(df))
 
     n0 = len(df)
-    df = df.drop_duplicates(keep="first").reset_index(drop=True)
+    df = df.drop_duplicates(subset=sel_cols, keep="first").reset_index(drop=True)
     if n0 != len(df):
         rep.info(f"去重: 删除 {fmt_n(n0 - len(df))} 条完全重复的记录")
 
@@ -627,4 +634,11 @@ def clean_production_data(raw: pd.DataFrame, data_type: str = "all",
         rep.info(f"按 {{.field {key}}} 筛选: 保留 {fmt_n(len(df))} 条, "
                  f"删除日期缺失 {fmt_n(n2 - len(df))} 条")
 
+    rid = df.pop(_RID).to_numpy()
+    if full_out is not None:
+        used = {m.found for m in found.values() if m.found is not None}
+        extra = [c for c in raw.columns if c not in used]
+        part = raw.iloc[rid][extra].reset_index(drop=True)
+        part.columns = [c if c not in df.columns else f"{c}_原始" for c in extra]
+        full_out.append(pd.concat([df, part], axis=1))
     return df

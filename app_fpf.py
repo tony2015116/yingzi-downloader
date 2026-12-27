@@ -288,7 +288,7 @@ def plan_after(kind, items):
 
 
 def after_download(kind, items, log, alerts=None):
-    """把本次下载的文件整理成 .rds（或「数据处理」页里选的格式），同时导出一份没经过处理的「原始合并」数据。
+    """把本次下载的文件整理成 .rds（或「数据处理」页里选的格式），母猪综合查询同时导出一份「完整合并」数据（处理过、不删列）。
     log(一行文字)。返回生成的文件列表；表头有变化时把提醒追加到 alerts。"""
     jobs = plan_after(kind, items)
     if not jobs:

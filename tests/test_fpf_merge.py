@@ -58,7 +58,7 @@ def test_after_download_transfer_and_archive(tmp_path, no_user_cfg):
     lines = []
     out = app_fpf.after_download("transfer", [({"name": "金沙一场_202601"}, str(t))], lines.append)
     assert len(out) == 1 and out[0].endswith(".rds") and os.path.getsize(out[0]) > 50
-    assert os.path.exists(out[0][:-4] + "_原始合并.rds")              # 另有一份没经过处理的合并数据
+    assert not os.path.exists(out[0][:-4] + "_完整合并.rds")          # 猪只转移的结果本来就有全部列
     assert os.path.dirname(out[0]) == str(t)
     assert any("跳过 1 个文件名不符合规则" in ln for ln in lines)
 
