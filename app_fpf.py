@@ -11,6 +11,7 @@ pandas 很大，只在用到时才导入：不打开「数据处理」页、不�
 
 import json
 import os
+import re
 import sys
 import time
 
@@ -239,85 +240,175 @@ class AliasTab:
 
 
 # ---------------------------------------------------------------------------- 下载后整理
-def _field_of(payload):
-    """母猪综合查询任务的日期字段和起止日期：("配种日期", "2026-01-01", "2026-01-31")。"""
-    for field, value in ((payload or {}).get("filters") or {}).items():
-        if field.endswith("日期") and "~" in str(value):
-            s, e = [x.strip() for x in str(value).split("~", 1)]
-            return field, s, e
-    return "", "", ""
+_SOW_RE = re.compile(r"母猪综合查询_(?P<label>.+?)_(?P<s>\d{4}-\d{2}-\d{2})~(?P<e>\d{4}-\d{2}-\d{2})"
+                     r"(?:_\d+条|_条数未知)?(?:_\d+)?(?P<kind>\.xlsx|_分段)", re.I)
+_SOW_TYPES = {"配种日期": "配种", "分娩日期": "分娩", "断奶日期": "断奶"}
 
 
-def _out_dir(paths):
-    dirs = [p if os.path.isdir(p) else os.path.dirname(p) for p in paths]
+def _walk(root):
+    """root 下所有文件和文件夹（「_分段」文件夹整体算一个，不进去）。"""
+    for dirpath, dirnames, filenames in os.walk(root):
+        keep = []
+        for d in dirnames:
+            if d.endswith("_分段"):
+                yield os.path.join(dirpath, d), d
+            else:
+                keep.append(d)
+        dirnames[:] = sorted(keep)
+        for f in sorted(filenames):
+            if not f.startswith("~$"):
+                yield os.path.join(dirpath, f), f
+
+
+def _mtime(p):
     try:
-        return os.path.commonpath(dirs)
-    except ValueError:                                   # 不在同一个盘
-        return dirs[0]
+        if os.path.isdir(p):
+            return max([os.path.getmtime(os.path.join(p, f)) for f in os.listdir(p)] or [os.path.getmtime(p)])
+        return os.path.getmtime(p)
+    except OSError:
+        return 0.0
 
 
-def plan_after(kind, items):
-    """本次下载结果 → 要生成的文件。items：[(任务, 保存路径)]。
-    返回 [(任务键, 输入路径列表, 输出文件（不含扩展名）, 处理参数)]。"""
+def _expand(p):
+    if os.path.isdir(p):
+        return sorted(os.path.join(p, f) for f in os.listdir(p)
+                      if f.lower().endswith((".xlsx", ".xls", ".xlsm")) and not f.startswith("~$"))
+    return [p]
+
+
+def collect(task, root):
+    """root（下载文件夹里这个功能的文件夹）下要合并的同类数据。返回 [(组名, 文件列表（按时间先后）, 说明)]。
+    同一份数据下载过多次时只用最新的，避免重复：
+      母猪综合查询  按日期字段分组；同一公司的日期范围有重叠时，用最新下载的那份
+      猪只转移      同一单据编号用最新的文件
+      母猪档案      同一猪场、同一阶段用最新的一份（档案是某一时刻的全部记录，旧的会和新的重复）"""
+    from fpf.archive import parse_archive_filename
+    from fpf.transfer import parse_transfer_filename
+    if not os.path.isdir(root):
+        return []
+    if task == "sow":
+        groups = {}
+        for path, name in _walk(root):
+            m = _SOW_RE.fullmatch(name)
+            if not m or (m.group("kind") == ".xlsx" and not os.path.isfile(path)):
+                continue
+            label = m.group("label")
+            field = next((f for f in _SOW_TYPES if label == f or label.endswith("_" + f)), None)
+            if field is None:
+                continue
+            org = label[:-len(field)].rstrip("_")
+            groups.setdefault(field, []).append((org, m.group("s"), m.group("e"), _mtime(path), path))
+        out = []
+        for field, items in groups.items():
+            chosen, dropped = [], []
+            for org, s, e, t, path in sorted(items, key=lambda x: -x[3]):        # 新下载的优先
+                if any(o == org and not (e < s2 or s > e2) for o, s2, e2, _, _ in chosen):
+                    dropped.append(path)
+                else:
+                    chosen.append((org, s, e, t, path))
+            chosen.sort(key=lambda x: (x[1], x[2], x[0]))                        # 按日期先后，最新月份在最后
+            files = [f for *_, path in chosen for f in _expand(path)]
+            note = (f"{len(dropped)} 个文件和更新的下载日期重叠，没有用：" + "、".join(os.path.basename(x) for x in dropped[:3])
+                    + (" 等" if len(dropped) > 3 else "")) if dropped else ""
+            if files:
+                out.append((_SOW_TYPES[field], files, note))
+        return out
+    best, n_dup = {}, 0
+    for path, name in _walk(root):
+        if not os.path.isfile(path):
+            continue
+        if task == "transfer":
+            parts = parse_transfer_filename(name)
+            key, when = (parts[0] if parts else None), _mtime(path)
+        else:
+            parts = parse_archive_filename(name)
+            key = (parts[0], parts[1]) if parts else None
+            when = (str(parts[3])[:10] + (parts[4] or "")) if parts else ""
+        if key is None:
+            continue
+        if key in best:
+            n_dup += 1
+            if when <= best[key][0]:
+                continue
+        best[key] = (when, path)
+    files = [p for _, p in sorted(best.values())]
+    note = ""
+    if n_dup:
+        note = (f"{n_dup} 个文件是同一单据重复下载的，只用了最新的" if task == "transfer"
+                else f"{n_dup} 份同一猪场、同一阶段的旧档案没有用（只用每个猪场每个阶段最新的一份）")
+    return [("", files, note)] if files else []
+
+
+def _tab_settings(cfg, task):
+    """「数据处理」页里这个功能的设置（没改过就是默认值）。"""
+    from fpf.app_io import parse_sheet
+    from fpf.pipeline import EXPORT_FORMATS, TASKS
+    t = cfg.get(task, {})
+    tk = TASKS[task]
+    dflt = lambda v: "auto" if v is None else str(v)                       # noqa: E731
+    try:
+        workers = max(1, int(t.get("workers", 1)))
+    except (TypeError, ValueError):
+        workers = 1
+    return dict(skip=str(t.get("skip", dflt(tk.skip))).strip() or "auto",
+                header_rows=str(t.get("header_rows", dflt(tk.header_rows))).strip() or "auto",
+                header_fill=t.get("header_fill", "auto"),
+                sheet=parse_sheet(str(t.get("sheet") or tk.sheet)),
+                on_error="warn" if t.get("skip_bad", True) else "stop",
+                workers=workers,
+                fmt=t.get("format", "rds") if t.get("format") in EXPORT_FORMATS else "rds",
+                rules_mode=t.get("rules", "builtin"),
+                drop_missing_date=bool(t.get("drop_missing_date", True)))
+
+
+def after_download(kind, root, log, alerts=None, force=False):
+    """下载完后：把 root（这个功能的下载文件夹）里所有同类数据合并整理成 R 文件，放在 root 里，固定文件名、每次覆盖：
+        母猪综合查询_配种.rds / _分娩 / _断奶（按日期字段分开）、猪只转移.rds、母猪档案.rds
+    参数用「数据处理」页里该功能的设置。母猪综合查询另外导出「_完整合并」（处理过、不删列）。
+    没有新数据（结果比所有源文件都新）时跳过，除非 force。返回生成的文件列表；表头有变化时把提醒追加到 alerts。"""
     task = AFTER_KINDS.get(kind)
-    items = [(p, path) for p, path in items if path and os.path.exists(path)]
-    if not task or not items:
+    if not task:
         return []
-    stamp = time.strftime("%Y%m%d_%H%M")
-    if task != "sow":
-        paths = list(dict.fromkeys(path for _, path in items))
-        name = {"transfer": "猪只转移", "archive": "母猪档案"}[task]
-        return [(task, paths, os.path.join(_out_dir(paths), f"{name}_{stamp}"), {})]
-    # 母猪综合查询：按日期字段分开（配种 / 分娩 / 断奶的数据合在一起会重复）
-    groups = {}
-    for payload, path in items:
-        field, s, e = _field_of(payload)
-        g = groups.setdefault(field, {"paths": [], "s": [], "e": []})
-        g["paths"].append(path)
-        if s:
-            g["s"].append(s)
-            g["e"].append(e)
-    out = []
-    for field, g in groups.items():
-        paths = list(dict.fromkeys(g["paths"]))
-        dtype = field[:-2] if field[:-2] in ("配种", "分娩", "断奶") else "all"
-        span = f"_{min(g['s'])}~{max(g['e'])}" if g["s"] else f"_{stamp}"
-        name = f"母猪综合查询_{dtype if dtype != 'all' else '全部'}{span}"
-        out.append(("sow", paths, os.path.join(_out_dir(paths), name), {"data_type": dtype}))
-    return out
-
-
-def after_download(kind, items, log, alerts=None):
-    """把本次下载的文件整理成 .rds（或「数据处理」页里选的格式），母猪综合查询同时导出一份「完整合并」数据（处理过、不删列）。
-    log(一行文字)。返回生成的文件列表；表头有变化时把提醒追加到 alerts。"""
-    jobs = plan_after(kind, items)
-    if not jobs:
+    groups = collect(task, root)
+    if not groups:
         return []
-    from fpf.breed import load_saved_rules
+    from fpf.breed import RULES_PATH, load_saved_rules
     from fpf.pipeline import EXPORT_FORMATS, run_pipeline
     from fpf.report import PlainSink, Reporter
+    from fpf import schema
     cfg = load_cfg()
-    written = []
-    for task, paths, out, options in jobs:
-        tcfg = cfg.get(task, {})
-        fmt = tcfg.get("format", "rds") if tcfg.get("format") in EXPORT_FORMATS else "rds"
-        rules = None
-        if tcfg.get("rules") == "custom":
-            try:
-                rules = load_saved_rules()
-            except Exception as e:
-                log(f"自定义品种品系规则读不了（{e}），改用内置默认规则")
-        if task == "sow":
-            options = dict(options, drop_missing_date=bool(tcfg.get("drop_missing_date", True)))
-        rep = Reporter(PlainSink(lambda s: log("  " + s if s.strip() else s)))
-        log(f"整理成 R 文件：{os.path.basename(out)}{EXPORT_FORMATS[fmt]}（{len(paths)} 个文件 / 文件夹）")
+    st = _tab_settings(cfg, task)
+    rules = None
+    if st["rules_mode"] == "custom":
         try:
-            _df, path = run_pipeline(paths, task=task, out_path=out + EXPORT_FORMATS[fmt], fmt=fmt,
-                                     rules=rules, options=options, log=rep)
+            rules = load_saved_rules()
+        except Exception as e:
+            log(f"自定义品种品系规则读不了（{e}），改用内置默认规则")
+    name = {"sow": "母猪综合查询", "transfer": "猪只转移", "archive": "母猪档案"}[task]
+    written = []
+    for label, files, note in groups:
+        out = os.path.join(root, f"{name}_{label}" if label else name) + EXPORT_FORMATS[st["fmt"]]
+        newest = max(_mtime(f) for f in files)
+        deps = [_mtime(p) for p in (CONFIG_PATH, schema.ALIAS_PATH, RULES_PATH) if os.path.exists(p)]
+        if not force and os.path.exists(out) and _mtime(out) > max([newest] + deps):
+            log(f"{os.path.basename(out)}：没有新下载的数据，沿用上次整理的结果")
+            continue
+        options = {}
+        if task == "sow":
+            options = {"data_type": label, "drop_missing_date": st["drop_missing_date"]}
+        log(f"整理成 R 文件：{os.path.basename(out)}（合并「{os.path.basename(root)}」里的 {len(files)} 个文件）")
+        if note:
+            log("  " + note)
+        rep = Reporter(PlainSink(lambda s: log("  " + s if s.strip() else s)))
+        try:
+            df, path = run_pipeline(files, task=task, skip=st["skip"], header_rows=st["header_rows"],
+                                    header_fill=st["header_fill"], sheet=st["sheet"], on_error=st["on_error"],
+                                    workers=st["workers"], options=options, out_path=out, fmt=st["fmt"],
+                                    rules=rules, log=rep)
             if path:
                 written.append(path)
             if alerts is not None:
-                alerts += [f"{os.path.basename(out)}：{a}" for a in _df.attrs.get("schema_alerts") or []]
+                alerts += [f"{os.path.basename(out)}：{a}" for a in df.attrs.get("schema_alerts") or []]
         except Exception as e:
             first = str(e).splitlines()[0] if str(e) else type(e).__name__
             log(f"整理失败（下载的文件不受影响）：{first}")

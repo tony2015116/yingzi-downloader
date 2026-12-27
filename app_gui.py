@@ -719,11 +719,12 @@ class App:
             parent=self.root))
 
     def _after_check(self, row, kind):
-        """「下载后整理成 R 文件」：这个功能的任务下载完，把本次的文件用「数据处理」页的设置整理成 .rds。"""
+        """「下载后整理成 R 文件」：这个功能的任务下载完，把下载文件夹里所有同类数据（不只是这次下载的）
+        按「数据处理」页里的设置合并整理成 .rds。"""
         if not hasattr(self, "after_vars"):
             self.after_vars = {}
         saved = self.settings.get("fpf_after") or {}
-        v = tk.BooleanVar(value=bool(saved.get(kind, False)))
+        v = tk.BooleanVar(value=bool(saved.get(kind, True)))         # 默认打开
         self.after_vars[kind] = v
         c = ttk.Checkbutton(row, text="下载后整理成 R 文件（.rds）", variable=v)
         c.pack(side="right", padx=(0, 16))
@@ -2690,6 +2691,8 @@ class App:
         self._set_running(True)
         self._append_log(f"开始下载 {len(run)} 个任务（{'后台运行' if core.HEADLESS else '显示浏览器'}）")
         self.after_snapshot = {k: v.get() for k, v in getattr(self, "after_vars", {}).items()}
+        root_dir = self.dir_var.get().strip() or default_root()
+        self.after_dirs = {k: self._kind_dir(root_dir, k) for k in AFTER_KINDS}   # 在主线程算好
         self.worker = threading.Thread(target=self._work, args=(user, pwd, segments), daemon=True)
         self.worker.start()
         return True
@@ -2701,15 +2704,14 @@ class App:
         core.LOG_HOOK = hook
         n_ok = 0
         total = sum(len(p) for _, p, _ in segments)
-        index = [(kind, p) for kind, payloads, _ in segments for p in payloads]   # 全局序号 → (功能, 任务)
+        index = [kind for kind, payloads, _ in segments for _p in payloads]       # 全局序号 → 功能
         after = {k for k in AFTER_KINDS if getattr(self, "after_snapshot", {}).get(k)}
-        got = {}
+        got = []
 
         def status(i, n, st, info=None):
             self.msg_q.put(("status", i, st, info))
-            if st == "ok" and 1 <= i <= len(index) and index[i - 1][0] in after:
-                kind, payload = index[i - 1]
-                got.setdefault(kind, []).append((payload, _result_info(info)[0]))
+            if st == "ok" and 1 <= i <= len(index) and index[i - 1] in after and index[i - 1] not in got:
+                got.append(index[i - 1])
         try:
             # 所有功能共用一个浏览器：一个功能做完只回首页，再进入下一个功能，不重启浏览器、不重新登录
             res = core.run_all([(KINDS[kind][1].ADAPTER, payloads) for kind, payloads, _ in segments], user, pwd,
@@ -2720,8 +2722,8 @@ class App:
                 try:
                     import app_fpf
                     alerts = []
-                    for kind, items in got.items():
-                        app_fpf.after_download(kind, items, core.log, alerts)
+                    for kind in got:
+                        app_fpf.after_download(kind, self.after_dirs[kind], core.log, alerts)
                     if alerts:
                         self.msg_q.put(("schema_alert", alerts))
                 except Exception as e:

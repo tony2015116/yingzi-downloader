@@ -15,8 +15,8 @@ APP_NAME = "影子科技数据下载器 · 数据处理"
 
 
 def parse_sheet(text):
-    """'1' -> [1];  'Sheet1,数据' -> ['Sheet1', '数据'];  空 -> None(全部)"""
-    if not text or not str(text).strip():
+    """'1' -> [1];  'Sheet1,数据' -> ['Sheet1', '数据'];  空 / '全部' / 'all' -> None(全部)"""
+    if not text or not str(text).strip() or str(text).strip().lower() in ("全部", "all", "*"):
         return None
     parts = [t.strip() for t in str(text).replace("，", ",").split(",") if t.strip()]
     if all(t.isdigit() for t in parts):

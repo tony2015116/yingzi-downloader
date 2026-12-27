@@ -30,6 +30,7 @@ class Task:
     default_out: str = "结果"       # 默认输出文件名(不含扩展名)
     file_filter: Callable | None = None   # 文件名筛选: filter(文件名) -> bool; 不符合的不读取
     filter_hint: str = ""                 # 筛选规则说明(用于提示)
+    sheet: str = "1"                      # 默认读取的工作表: "1" = 第一个(下载的文件后面可能有说明表); "" = 全部
 
 
 TASKS = {

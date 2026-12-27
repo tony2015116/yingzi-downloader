@@ -190,7 +190,8 @@ class TaskTab:
             "skip": tk.StringVar(value=cfg.get("skip", tk_default(self.task.skip))),
             "header_rows": tk.StringVar(value=cfg.get("header_rows", tk_default(self.task.header_rows))),
             "header_fill": tk.StringVar(value=cfg.get("header_fill", "auto")),
-            "sheet": tk.StringVar(value=cfg.get("sheet", "")),
+            # 工作表：默认只读第一个（下载的文件后面可能附有说明表）；要读全部填「全部」
+            "sheet": tk.StringVar(value=cfg.get("sheet") or self.task.sheet),
             "workers": tk.StringVar(value=str(cfg.get("workers", 1))),
             "skip_bad": tk.BooleanVar(value=cfg.get("skip_bad", cfg.get("on_error_warn", True))),
             "read_only": tk.BooleanVar(value=cfg.get("read_only", False)),
@@ -285,7 +286,8 @@ class TaskTab:
                          state="readonly", width=7).grid(row=row, column=5, sticky="w", **PAD)
         row += 1
         self.label(f, row, 0, "工作表")
-        ttk.Entry(f, textvariable=self.v["sheet"], width=9).grid(row=row, column=1, sticky="w", **PAD)
+        ttk.Combobox(f, textvariable=self.v["sheet"], values=["1", "全部"], width=7).grid(
+            row=row, column=1, sticky="w", **PAD)
         self.label(f, row, 2, "并行进程")
         ttk.Spinbox(f, textvariable=self.v["workers"], from_=1, to=16, width=6).grid(
             row=row, column=3, sticky="w", **PAD)
