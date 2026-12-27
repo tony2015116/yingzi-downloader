@@ -40,6 +40,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="母猪综合查询: 不删除关键日期缺失的记录")
     p.add_argument("--workers", type=int, default=1, help="并行读取进程数")
     p.add_argument("--on-error", default="warn", choices=["warn", "stop"])
+    p.add_argument("--split-type", action="store_true",
+                   help="猪只转移按转入 / 转出分别导出(输出名后加 _转入 / _转出)")
     p.add_argument("--no-full", action="store_true",
                    help="不另外导出「完整合并」数据(处理过、不删列); 默认会导出, 文件名加 _完整合并")
     p.add_argument("--judge", nargs="+", metavar="TEXT", help="品种品系判定, 如 --judge S332 托美")
@@ -60,6 +62,8 @@ def run_cli(args) -> int:
     code = 0
     options = ({"data_type": args.data_type, "drop_missing_date": not args.keep_missing_date}
                if args.task == "sow" else {})
+    if args.task == "transfer" and args.split_type:
+        options["split_by_type"] = True
     process = not (args.read_only or args.processor == "仅读取(不处理)")
     try:
         rules = BreedRules.load(args.rules) if args.rules else None

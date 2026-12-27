@@ -168,3 +168,26 @@ def test_after_kinds_match_downloader_kinds():
     import app_gui
     assert set(app_gui.AFTER_KINDS) <= set(app_gui.KINDS)
     assert set(app_fpf.AFTER_KINDS) == set(app_gui.AFTER_KINDS)
+
+
+def test_pipeline_split_transfer_by_type(tmp_path):
+    """数据处理页：猪只转移按转入 / 转出分别导出。"""
+    import pandas as pd
+    from fpf.pipeline import run_pipeline
+    d = tmp_path / "t"
+    _xlsx(str(d / "ZYIN1_转入_公司内调拨_古平场-金沙一场_后备母猪_2头_20261115.xlsx"),
+          [["耳号", "品种品系"], ["A1", "S332"], ["A2", "托美"]])
+    _xlsx(str(d / "ZYOUT2_转出_集团外销售_金沙一场-无_生产母猪_1头_20261102.xlsx"),
+          [["耳号", "品种品系"], ["B1", "S332"]])
+    out = str(tmp_path / "结果" / "转移.csv")
+    df, written = run_pipeline([str(d)], task="transfer", out_path=out, fmt="csv",
+                               options={"split_by_type": True}, log=lambda s: None, baseline=False)
+    paths = df.attrs["written_all"]
+    assert [os.path.basename(p) for p in paths] == ["转移_转入.csv", "转移_转出.csv"] and written == paths[0]
+    assert len(pd.read_csv(paths[0], encoding="utf-8-sig")) == 2
+    assert len(pd.read_csv(paths[1], encoding="utf-8-sig")) == 1
+    assert not os.path.exists(out)
+    # 不勾选：照旧一个文件
+    df, written = run_pipeline([str(d)], task="transfer", out_path=out, fmt="csv",
+                               log=lambda s: None, baseline=False)
+    assert written == out and len(pd.read_csv(out, encoding="utf-8-sig")) == 3

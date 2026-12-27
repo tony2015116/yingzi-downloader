@@ -291,7 +291,7 @@ class TaskTab:
         self.label(f, row, 2, "并行进程")
         ttk.Spinbox(f, textvariable=self.v["workers"], from_=1, to=16, width=6).grid(
             row=row, column=3, sticky="w", **PAD)
-        self.tip(f, row, 4, "工作表留空=全部; 如 1 或 Sheet1,数据", span=3)
+        self.tip(f, row, 4, "工作表: 1=第一个, 全部=所有; 也可填 Sheet1,数据", span=3)
         row += 1
         ttk.Checkbutton(f, text="跳过读不了的文件", variable=self.v["skip_bad"]).grid(
             row=row, column=0, columnspan=2, sticky="w", **PAD)
@@ -454,7 +454,7 @@ class TaskTab:
             self.msgq.put(("out", written))
             unread = df.attrs.get("unread") or []
             alerts = df.attrs.get("schema_alerts") or []
-            info = f"{df.shape[0]:,} 行 × {df.shape[1]} 列\n{written}"
+            info = f"{df.shape[0]:,} 行 × {df.shape[1]} 列\n" + "\n".join(df.attrs.get("written_all") or [written])
             if alerts:
                 info += ("\n\n⚠ 表头有变化，已按同一列对齐，请核对：\n"
                          + "\n".join("· " + a for a in alerts[:4])
@@ -503,6 +503,10 @@ def _sow_params(tab: TaskTab, f, cfg):
 
 def _transfer_params(tab: TaskTab, f, cfg):
     row = tab.add_read_controls(f, 0, header_choices=("1", "2", "3"), fill=False)
+    v_split = tk.BooleanVar(value=cfg.get("split_by_type", True))
+    tab.opt_vars.update(split_by_type=v_split)
+    ttk.Checkbutton(f, text="按转入 / 转出分别导出（文件名后加「_转入」「_转出」）", variable=v_split).grid(
+        row=row - 1, column=4, columnspan=4, sticky="w", **PAD)
     row = tab.add_rules_control(f, row)
     tab.tip(f, row, 0, "猪只转移文件为一行标题; 只读取文件名符合以下规则的文件, 并从文件名拆出单据信息:", span=8)
     ttk.Label(f, text="    " + FILENAME_PATTERN_HINT, foreground="#0550ae").grid(
