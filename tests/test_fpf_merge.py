@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""数据处理合并进下载器：下载后整理成 .rds 的分组、命名，以及猪只转移 / 母猪档案的整理结果。"""
+"""下载后整理成 R 文件：合并下载文件夹里所有同类数据（重复下载的只用最新的），参数用「数据处理」页的设置。"""
 
+import json
 import os
 import sys
+import time
 
 import openpyxl
 import pytest
@@ -11,68 +13,125 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import app_fpf  # noqa: E402
 
 
-def _xlsx(path, rows):
+def _xlsx(path, rows, extra_sheet=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     wb = openpyxl.Workbook()
     for r in rows:
         wb.active.append(r)
+    if extra_sheet:
+        ws = wb.create_sheet("说明")
+        for r in extra_sheet:
+            ws.append(r)
     wb.save(path)
     return path
 
 
-def test_plan_sow_groups_by_date_field(tmp_path):
-    d = tmp_path / "母猪综合查询"
-    a = _xlsx(str(d / "配种" / "a.xlsx"), [["x"]])
-    b = _xlsx(str(d / "配种" / "b.xlsx"), [["x"]])
-    c = _xlsx(str(d / "断奶" / "c.xlsx"), [["x"]])
-    g = lambda f, s, e: {"filters": {f: f"{s} ~ {e}"}}          # noqa: E731
-    jobs = app_fpf.plan_after("report", [(g("配种日期", "2026-02-01", "2026-02-28"), b),
-                                         (g("配种日期", "2026-01-01", "2026-01-31"), a),
-                                         (g("断奶日期", "2026-01-01", "2026-01-31"), c),
-                                         (g("配种日期", "2026-03-01", "2026-03-31"), str(d / "没有.xlsx"))])
-    by = {os.path.basename(out): (paths, opt) for _, paths, out, opt in jobs}
-    assert set(by) == {"母猪综合查询_配种_2026-01-01~2026-02-28", "母猪综合查询_断奶_2026-01-01~2026-01-31"}
-    paths, opt = by["母猪综合查询_配种_2026-01-01~2026-02-28"]
-    assert sorted(paths) == sorted([a, b]) and opt == {"data_type": "配种"}
-    assert all(os.path.dirname(out) == str(d / "配种") for _, _, out, _ in jobs if "配种" in out)
+def _touch(path, t):
+    os.utime(path, (t, t))
 
 
-def test_plan_unknown_kind_or_nothing():
-    assert app_fpf.plan_after("genetic", [({}, "x")]) == []
-    assert app_fpf.plan_after("transfer", [({}, "/没有这个文件夹")]) == []
-
-
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def no_user_cfg(monkeypatch, tmp_path):
     from fpf import schema
+    from fpf import breed
     monkeypatch.setattr(app_fpf, "CONFIG_PATH", str(tmp_path / "cfg.json"))
     monkeypatch.setattr(schema, "ALIAS_PATH", str(tmp_path / "alias.json"))
     monkeypatch.setattr(schema, "BASELINE_PATH", str(tmp_path / "baseline.json"))
+    monkeypatch.setattr(breed, "RULES_PATH", str(tmp_path / "rules.json"))
 
 
-def test_after_download_transfer_and_archive(tmp_path, no_user_cfg):
-    t = tmp_path / "猪只转移" / "金沙一场_202601"
-    _xlsx(str(t / "ZY20260105001_调拨_汽运_金沙一场-郭祥一场_后备母猪_2头_20260105.xlsx"),
+def test_collect_sow_groups_and_overlap(tmp_path):
+    root = tmp_path / "母猪综合查询"
+    p = lambda sub, name: str(root / sub / name)                       # noqa: E731
+    jan = _xlsx(p("配种日期/2026", "母猪综合查询_公司A_配种日期_2026-01-01~2026-01-31_10条.xlsx"), [["x"]])
+    old = _xlsx(p("配种日期/2026", "母猪综合查询_公司A_配种日期_2026-12-01~2026-12-20_5条.xlsx"), [["x"]])
+    new = _xlsx(p("配种日期/2026", "母猪综合查询_公司A_配种日期_2026-12-01~2026-12-26_8条.xlsx"), [["x"]])
+    other = _xlsx(p("配种日期/2026", "母猪综合查询_公司B_配种日期_2026-12-01~2026-12-26_3条.xlsx"), [["x"]])
+    seg = root / "配种日期" / "2026" / "母猪综合查询_公司A_配种日期_2026-06-01~2026-06-30_分段"
+    s1 = _xlsx(str(seg / "第1段.xlsx"), [["x"]])
+    s2 = _xlsx(str(seg / "第2段.xlsx"), [["x"]])
+    wean = _xlsx(p("断奶日期", "母猪综合查询_断奶日期_2026-01-01~2026-01-31_4条.xlsx"), [["x"]])
+    _xlsx(p("配种日期", "下载记录.xlsx"), [["x"]])                              # 不是数据文件
+    _touch(old, time.time() - 3600)
+    groups = {g: (files, note) for g, files, note in app_fpf.collect("sow", str(root))}
+    assert set(groups) == {"配种", "断奶"}
+    files, note = groups["配种"]
+    assert files == [jan, s1, s2, new, other]                       # 按日期先后；重叠的旧文件没用
+    assert "1 个文件" in note and os.path.basename(old) in note
+    assert groups["断奶"][0] == [wean]
+
+
+def test_collect_transfer_and_archive_keep_newest(tmp_path):
+    t = tmp_path / "猪只转移"
+    a = _xlsx(str(t / "202601" / "ZY1_调拨_汽运_甲场-乙场_后备母猪_2头_20260105.xlsx"), [["x"]])
+    b = _xlsx(str(t / "202602" / "ZY1_调拨_汽运_甲场-乙场_后备母猪_2头_20260105.xlsx"), [["x"]])
+    c = _xlsx(str(t / "202602" / "ZY2_调拨_汽运_甲场-乙场_后备母猪_3头_20260206.xlsx"), [["x"]])
+    _xlsx(str(t / "202602" / "猪只转移汇总表.xlsx"), [["x"]])
+    _touch(a, time.time() - 3600)
+    [(_, files, note)] = app_fpf.collect("transfer", str(t))
+    assert sorted(files) == sorted([b, c]) and "1 个" in note
+
+    s = tmp_path / "母猪档案"
+    o = _xlsx(str(s / "母猪档案_大庆一场_后备生产阶段_2条_20261101_0805.xlsx"), [["x"]])
+    n = _xlsx(str(s / "母猪档案_大庆一场_后备生产阶段_3条_20261201_0900.xlsx"), [["x"]])
+    m = _xlsx(str(s / "母猪档案_大庆一场_妊娠阶段_3条_20261101_0900.xlsx"), [["x"]])
+    [(_, files, note)] = app_fpf.collect("archive", str(s))
+    assert sorted(files) == sorted([n, m]) and o not in files and "旧档案" in note
+
+
+def test_collect_nothing():
+    assert app_fpf.collect("transfer", "/没有这个文件夹") == []
+    assert app_fpf.after_download("genetic", "/x", print) == []
+
+
+def test_after_download_whole_folder_and_skip_when_unchanged(tmp_path):
+    t = tmp_path / "猪只转移"
+    _xlsx(str(t / "202601" / "ZY1_调拨_汽运_金沙一场-郭祥一场_后备母猪_2头_20260105.xlsx"),
           [["耳号", "品种品系"], ["A1", "S332"], ["A2", "托美"]])
-    _xlsx(str(t / "猪只转移汇总表.xlsx"), [["汇总"], [1]])          # 文件名不符合规则：不读
+    _xlsx(str(t / "202602" / "ZY2_调拨_汽运_金沙一场-郭祥一场_后备母猪_1头_20260205.xlsx"),
+          [["耳号", "品种品系"], ["A3", "S332"]], extra_sheet=[["说明", "不是数据"]])
     lines = []
-    out = app_fpf.after_download("transfer", [({"name": "金沙一场_202601"}, str(t))], lines.append)
-    assert len(out) == 1 and out[0].endswith(".rds") and os.path.getsize(out[0]) > 50
-    assert not os.path.exists(out[0][:-4] + "_完整合并.rds")          # 猪只转移的结果本来就有全部列
-    assert os.path.dirname(out[0]) == str(t)
-    assert any("跳过 1 个文件名不符合规则" in ln for ln in lines)
-
-    a = _xlsx(str(tmp_path / "母猪档案" / "母猪档案_大庆一场_后备生产阶段_2条_20261101_0805.xlsx"),
-              [["耳号", "品种品系"], ["B1", "SYX32"], ["B2", "S332"]])
-    out = app_fpf.after_download("sowfile", [({}, a)], lines.append)
-    assert len(out) == 1 and os.path.basename(out[0]).startswith("母猪档案_")
+    out = app_fpf.after_download("transfer", str(t), lines.append)
+    assert out == [str(t / "猪只转移.rds")] and os.path.getsize(out[0]) > 50
+    assert any("2 个文件" in ln for ln in lines)
+    lines.clear()
+    assert app_fpf.after_download("transfer", str(t), lines.append) == []         # 没有新数据：跳过
+    assert any("没有新下载的数据" in ln for ln in lines)
+    assert app_fpf.after_download("transfer", str(t), lines.append, force=True) == out
 
 
-def test_after_download_failure_does_not_raise(tmp_path, no_user_cfg):
-    bad = _xlsx(str(tmp_path / "母猪档案" / "母猪档案_大庆一场_后备生产阶段_2条_20261101_0805.xlsx"),
-                [["耳号"], ["B1"]])                               # 缺「品种品系」列
+def _csv_cfg(extra=None):
+    cfg = {"transfer": dict({"format": "csv"}, **(extra or {}))}
+    with open(app_fpf.CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f)
+
+
+def test_default_reads_first_sheet_only(tmp_path):
+    import pandas as pd
+    _csv_cfg()
+    t = tmp_path / "猪只转移"
+    _xlsx(str(t / "ZY1_调拨_汽运_甲场-乙场_后备母猪_2头_20260105.xlsx"),
+          [["耳号", "品种品系"], ["A1", "S332"]], extra_sheet=[["耳号", "品种品系"], ["B1", "托美"]])
+    out = app_fpf.after_download("transfer", str(t), lambda s: None)
+    assert out == [str(t / "猪只转移.csv")]
+    assert len(pd.read_csv(out[0], encoding="utf-8-sig")) == 1                     # 默认只读第一个工作表
+
+
+def test_after_download_uses_tab_settings(tmp_path):
+    import pandas as pd
+    _csv_cfg({"sheet": "全部"})
+    t = tmp_path / "猪只转移"
+    _xlsx(str(t / "ZY1_调拨_汽运_甲场-乙场_后备母猪_2头_20260105.xlsx"),
+          [["耳号", "品种品系"], ["A1", "S332"]], extra_sheet=[["耳号", "品种品系"], ["B1", "托美"]])
+    out = app_fpf.after_download("transfer", str(t), lambda s: None)
+    assert len(pd.read_csv(out[0], encoding="utf-8-sig")) == 2                     # 「全部」：两张表都读
+
+
+def test_after_download_failure_does_not_raise(tmp_path):
+    s = tmp_path / "母猪档案"
+    _xlsx(str(s / "母猪档案_大庆一场_后备生产阶段_2条_20261101_0805.xlsx"), [["耳号"], ["B1"]])   # 缺「品种品系」
     lines = []
-    assert app_fpf.after_download("sowfile", [({}, bad)], lines.append) == []
+    assert app_fpf.after_download("sowfile", str(s), lines.append) == []
     assert any("整理失败" in ln for ln in lines)
 
 
@@ -80,3 +139,18 @@ def test_command_line_detection():
     assert app_fpf.is_command_line(["--cli", "a.xlsx", "-o", "b.rds"])
     assert app_fpf.is_command_line(["--judge", "S332"])
     assert not app_fpf.is_command_line(["--run-schedule"])
+
+
+def test_after_download_sow_end_to_end(tmp_path):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import test_schema as ts
+    root = tmp_path / "母猪综合查询"
+    (root / "配种日期").mkdir(parents=True)
+    for m in (1, 2):
+        last = 31 if m == 1 else 28
+        ts._write(str(root / "配种日期" / f"母猪综合查询_公司_配种日期_2026-{m:02d}-01~2026-{m:02d}-{last}_6条.xlsx"),
+                  ts._std_header(), ts._sow_rows(6, m))
+    alerts = []
+    out = app_fpf.after_download("report", str(root), lambda s: None, alerts)
+    assert out == [str(root / "母猪综合查询_配种.rds")]
+    assert os.path.exists(str(root / "母猪综合查询_配种_完整合并.rds")) and not alerts
