@@ -77,7 +77,7 @@ def draw(size):
         ellipse(cr, sx * 13, 18, 6.5, 9.5)
         cr.fill()
     cr.restore()
-    if not small:                                        # 右下角：下载角标
+    if not small:                                        # 右下角：循环箭头角标（下载 → 处理）
         bx, by, r = 190, 190, 46
         cr.arc(bx, by, r + 7, 0, 2 * math.pi)
         cr.set_source_rgb(*hexc("#0B5F59"))
@@ -86,19 +86,19 @@ def draw(size):
         cr.set_source_rgb(1, 1, 1)
         cr.fill()
         cr.set_source_rgb(*hexc("#0F766E"))
+        cr.set_line_width(10)
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
-        cr.set_line_join(cairo.LINE_JOIN_ROUND)
-        cr.set_line_width(11)
-        cr.move_to(bx, by - 26)
-        cr.line_to(bx, by + 10)
-        cr.stroke()
-        cr.move_to(bx - 17, by - 6)
-        cr.line_to(bx, by + 11)
-        cr.line_to(bx + 17, by - 6)
-        cr.stroke()
-        cr.move_to(bx - 22, by + 26)
-        cr.line_to(bx + 22, by + 26)
-        cr.stroke()
+        for a0 in (0.25, 0.25 + math.pi):                # 两段弧，各带一个箭头
+            cr.arc(bx, by, 25, a0, a0 + 2.3)
+            cr.stroke()
+            a = a0 + 2.3
+            tx, ty = bx + 25 * math.cos(a), by + 25 * math.sin(a)
+            d = a + math.pi / 2
+            cr.move_to(tx + 13 * math.cos(d), ty + 13 * math.sin(d))
+            cr.line_to(tx + 10 * math.cos(d - 2.2), ty + 10 * math.sin(d - 2.2))
+            cr.line_to(tx + 10 * math.cos(d + 2.2), ty + 10 * math.sin(d + 2.2))
+            cr.close_path()
+            cr.fill()
     buf = io.BytesIO()
     surf.write_to_png(buf)
     return Image.open(io.BytesIO(buf.getvalue())).convert("RGBA")

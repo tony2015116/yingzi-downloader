@@ -8,6 +8,7 @@ GitHub Actions 打包后运行它；小更新安装前也用它试启动新版�
 """
 
 import os
+import time
 import platform
 import sys
 import tempfile
@@ -101,10 +102,39 @@ def run(out):
         root.update()
         title = root.title()
         icon = app_gui.set_icon(root)
+        app.main_nb.select(1)                    # 打开「数据处理」页（加载 fpf 界面）
+        app._on_main_tab()
+        for _ in range(50):
+            root.update()
+            if app.proc is not None:
+                break
+            time.sleep(0.05)
+        proc = app.proc
         root.destroy()
+        if not proc:
+            raise RuntimeError("「数据处理」页没能打开")
         if not icon:
             raise RuntimeError("窗口图标文件缺失或无法读取")
         return f"{title}，{len(app_gui.KINDS)} 个功能，有图标"
+
+    def processing():
+        """数据处理：pandas / calamine 打包进来了，能把一个猪只转移文件整理成 .rds，并打开「数据处理」页。"""
+        import tempfile
+        import openpyxl
+        from fpf.pipeline import run_pipeline
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "ZY20260105001_调拨_汽运_金沙一场-郭祥一场_后备母猪_2头_20260105.xlsx")
+            wb = openpyxl.Workbook()
+            wb.active.append(["耳号", "品种品系"])
+            wb.active.append(["A001", "S332"])
+            wb.active.append(["A002", "托美"])
+            wb.save(src)
+            df, out = run_pipeline([d], task="transfer", out_path=os.path.join(d, "猪只转移.rds"), fmt="rds",
+                                   log=lambda s: None)
+            if len(df) != 2 or not out or os.path.getsize(out) < 50:
+                raise RuntimeError(f"整理结果不对：{len(df)} 行，文件 {out}")
+        import pandas
+        return f"pandas {pandas.__version__}，猪只转移 2 行 → .rds"
 
     step("导入程序模块", imports)
     step("运行环境", runtime)
@@ -113,6 +143,7 @@ def run(out):
     step("Excel 读写", excel)
     step("浏览器", browser, warn_only=True)
     step("程序目录可写入", writable, warn_only=True)
+    step("数据处理", processing)
     step("窗口", window)
     lines.append("结果：" + ("全部通过" if not failed else "失败 " + "、".join(failed)))
     os.makedirs(out, exist_ok=True)

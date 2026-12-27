@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # 程序代码：不打进运行环境，放在 app/<版本>/ 里，小更新只换这些
 APP_MODULES = ["app_gui", "yz_core", "yz_xlsx", "yz_update", "yz_selftest", "yz_version", "schedule_plan",
                "ui_icons", "task_report", "task_transfer", "task_sowfile", "task_genetic", "task_ebv",
-               "task_pedigree"]
+               "task_pedigree", "app_fpf", "fpf_cli", "fpf"]   # fpf 是文件夹（数据处理）
 NAME = "yingzi-downloader"
 EXE_NAME = "影子科技数据下载器"
 UPDATE_ZIP = "yingzi-downloader-update.zip"
@@ -75,7 +75,12 @@ def make_app(dist, update):
     shutil.rmtree(app, ignore_errors=True)
     folder.mkdir(parents=True)
     for m in APP_MODULES:
-        shutil.copy2(ROOT / f"{m}.py", folder / f"{m}.py")
+        if (ROOT / m).is_dir():                     # 包（文件夹）：只要 .py
+            (folder / m).mkdir()
+            for p in sorted((ROOT / m).glob("*.py")):
+                shutil.copy2(p, folder / m / p.name)
+        else:
+            shutil.copy2(ROOT / f"{m}.py", folder / f"{m}.py")
     for name in APP_FILES:
         shutil.copy2(ROOT / name, folder / name)
     if not compileall.compile_dir(folder, quiet=1, stripdir=str(folder), legacy=False,

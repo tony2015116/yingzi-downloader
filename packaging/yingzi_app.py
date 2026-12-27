@@ -70,6 +70,13 @@ def load_main():
 
 
 def start():
+    if "--multiprocessing-fork" in sys.argv:  # 数据处理「并行读取」开的子进程：先找到程序代码，再交给 multiprocessing
+        import multiprocessing
+        folders = app_folders(Path(sys.executable).parent / "app")
+        if folders:
+            sys.path.insert(0, str(folders[0]))
+        multiprocessing.freeze_support()
+        return 0
     if not os.environ.get(APP_ENV):
         return load_main()()
     # 试启动新版本：没有控制台的程序出错会弹框等人点，这里没人看，错误写进日志

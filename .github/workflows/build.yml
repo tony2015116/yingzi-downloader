@@ -92,7 +92,7 @@ jobs:
         run: |
           $bad = Get-ChildItem dist/yingzi-downloader -Recurse | Where-Object {
             $_.FullName -match "selenium[\\/]webdriver[\\/]common[\\/](linux|macos)" -or $_.FullName -match "[\\/]devtools[\\/]v\d+" -or
-            $_.Name -in "numpy", "pandas", "matplotlib", "PIL" }
+            $_.Name -in "matplotlib", "PIL", "f2py" -or $_.FullName -match "[\\/]pandas[\\/]tests([\\/]|$)" }
           if ($bad) { Write-Output "::error::不该打包进去：$($bad.FullName -join ', ')"; exit 1 }
           if (-not (Get-ChildItem dist/yingzi-downloader -Recurse -Filter selenium-manager.exe)) { Write-Output "::error::缺少 Windows 版 selenium-manager"; exit 1 }
 
@@ -145,7 +145,7 @@ jobs:
         run: |
           Compress-Archive -Path dist/yingzi-downloader -DestinationPath yingzi-downloader-windows.zip
           # 上限：程序悄悄变大时构建直接失败
-          $limits = @{ "yingzi-downloader-windows.zip" = 32; "yingzi-downloader-setup.exe" = 24; "yingzi-downloader-update.zip" = 2 }
+          $limits = @{ "yingzi-downloader-windows.zip" = 48; "yingzi-downloader-setup.exe" = 36; "yingzi-downloader-update.zip" = 2 }
           foreach ($file in $limits.Keys) {
             $size = (Get-Item $file).Length / 1MB
             Write-Output "::notice title=体积::$file $([math]::Round($size, 2)) MB"

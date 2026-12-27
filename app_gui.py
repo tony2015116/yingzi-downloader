@@ -241,6 +241,10 @@ def _result_info(info):
     return str(info or ""), "", None
 
 
+AFTER_KINDS = ("report", "transfer", "sowfile")      # 可以「下载后整理成 R 文件」的功能（见 app_fpf.AFTER_KINDS）
+APP_USER_MODEL_ID = "tony2015116.YingziDownloader"   # 与安装程序里快捷方式的 AppUserModelID 一致
+
+
 def set_icon(root):
     """窗口和所有对话框的图标。图标文件放在程序代码旁边，小更新也会带上。"""
     folder = os.path.dirname(os.path.abspath(__file__))
@@ -498,6 +502,9 @@ class App:
         for w in ("TLabel", "TButton", "TCheckbutton", "TRadiobutton", "TEntry", "TCombobox", "TSpinbox",
                   "TLabelframe.Label", "TNotebook.Tab"):
             style.configure(w, font=F(9))
+        # 标签之间留出空隙：系统主题默认几乎没有内边距，六个功能挤在一起分不清
+        style.configure("TNotebook.Tab", padding=(16, 5))
+        style.configure("Main.TNotebook.Tab", padding=(22, 6), font=F(10, "bold"))
         # 原来的样式名都保留（界面代码在用），只是不再改颜色
         style.configure("Hint.TLabel", foreground=C["muted"])
         style.configure("Page.TLabel")
@@ -615,6 +622,8 @@ class App:
         for c, w in self.col_widths.items():
             self.tree.column(c, width=int(self.px(w) * z))
         self._fill_tree_width()
+        if self.proc:
+            self.proc.set_zoom(z)
         self._update_zoom_label()
         self.root.after(80, self._restore_sash)
 
@@ -651,8 +660,16 @@ class App:
     def _build_ui(self):
         self.root.rowconfigure(0, weight=1)
         self.root.columnconfigure(0, weight=1)
-        outer = ttk.Frame(self.root, style="Page.TFrame", padding=(10, 8, 10, 8))
-        outer.grid(row=0, column=0, sticky="nsew")
+        # 最上面两页：数据下载 / 数据处理（和 tidyppt-station 一样，缩放、检查更新放在这一行右边）
+        self.main_nb = ttk.Notebook(self.root, style="Main.TNotebook")
+        self.main_nb.grid(row=0, column=0, sticky="nsew", padx=8, pady=(6, 8))
+        outer = ttk.Frame(self.main_nb, style="Page.TFrame", padding=(8, 8, 8, 6))
+        self.main_nb.add(outer, text="数据下载")
+        self.proc_frame = ttk.Frame(self.main_nb, padding=(8, 8, 8, 6))
+        self.main_nb.add(self.proc_frame, text="数据处理")
+        self.proc = None
+        self._build_corner(self.root).place(in_=self.main_nb, relx=1.0, y=0, x=-2, anchor="ne")
+        self.main_nb.bind("<<NotebookTabChanged>>", self._on_main_tab)
         outer.columnconfigure(0, weight=1)
         outer.rowconfigure(2, weight=1)
 
@@ -665,7 +682,6 @@ class App:
         body.columnconfigure(0, weight=1)
         self.nb = TabBar(body)
         self.nb.grid(row=0, column=0, sticky="ew", pady=(4, 0))
-        self._build_corner(body).place(in_=self.nb, relx=1.0, y=0, anchor="ne")
         self._tab_report(self.nb)
         self._tab_transfer(self.nb)
         self._tab_sow(self.nb)
@@ -682,6 +698,45 @@ class App:
         self._build_task_list(self.paned)
         self._build_log(self.paned)
         self._build_bottom_bar(outer)
+
+    def _after_check(self, row, kind):
+        """「下载后整理成 R 文件」：这个功能的任务下载完，把本次的文件用「数据处理」页的设置整理成 .rds。"""
+        if not hasattr(self, "after_vars"):
+            self.after_vars = {}
+        saved = self.settings.get("fpf_after") or {}
+        v = tk.BooleanVar(value=bool(saved.get(kind, False)))
+        self.after_vars[kind] = v
+        c = ttk.Checkbutton(row, text="下载后整理成 R 文件（.rds）", variable=v)
+        c.pack(side="right", padx=(0, 16))
+        self.lock_widgets.append(c)
+
+    # ---------------------------------------------------------------- 数据处理页（用到时才加载 pandas）
+    def _on_main_tab(self, _e=None):
+        try:
+            idx = self.main_nb.index("current")
+        except tk.TclError:
+            return
+        if idx == 1 and self.proc is None and not getattr(self, "_proc_loading", False):
+            self._proc_loading = True
+            self._build_process_page()
+
+    def _build_process_page(self):
+        wait = ttk.Label(self.proc_frame, text="正在加载数据处理功能（第一次需要几秒）…", style="Hint.TLabel")
+        wait.pack(pady=40)
+        self.root.update_idletasks()
+
+        def build():
+            try:
+                import app_fpf
+                self.proc = app_fpf.ProcessPage(self, self.proc_frame)
+            except Exception as e:
+                self.proc = False
+                self._append_log(f"数据处理功能加载失败：{type(e).__name__}: {e}")
+                ttk.Label(self.proc_frame, text=f"数据处理功能加载失败：{e}", foreground=C["danger"]).pack()
+                return
+            finally:
+                wait.destroy()
+        self.root.after(30, build)
 
     def _build_settings(self, outer):
         self.settings_summary = tk.StringVar()
@@ -861,6 +916,7 @@ class App:
                   style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_report)
         b.pack(side="right")
+        self._after_check(row, "report")
         self.lock_widgets.append(b)
 
     def _set_range(self, s, e):
@@ -1085,6 +1141,7 @@ class App:
         c_tf.pack(side="left", padx=(20, 0))
         self.lock_widgets += [sp_t, c_tf]
         b.pack(side="right")
+        self._after_check(row, "transfer")
         self.lock_widgets.append(b)
         self._show_range()
 
@@ -1249,6 +1306,7 @@ class App:
                   style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_sow)
         b.pack(side="right")
+        self._after_check(row, "sowfile")
         self.lock_widgets.append(b)
         self._refresh_farm_boxes()
 
@@ -2148,6 +2206,7 @@ class App:
         self.settings.update({
             "download_dir": self.dir_var.get().strip(),
             "accounts": list(getattr(self, "accounts", [])),
+            "fpf_after": {k: v.get() for k, v in getattr(self, "after_vars", {}).items()},
             "account_last": self.user_var.get().strip() if self._account(self.user_var.get())
             else self.settings.get("account_last", ""),
             "fav_dirs": list(self.fav_dirs),
@@ -2609,6 +2668,7 @@ class App:
         self.stop_requested = False
         self._set_running(True)
         self._append_log(f"开始下载 {len(run)} 个任务（{'后台运行' if core.HEADLESS else '显示浏览器'}）")
+        self.after_snapshot = {k: v.get() for k, v in getattr(self, "after_vars", {}).items()}
         self.worker = threading.Thread(target=self._work, args=(user, pwd, segments), daemon=True)
         self.worker.start()
         return True
@@ -2620,11 +2680,28 @@ class App:
         core.LOG_HOOK = hook
         n_ok = 0
         total = sum(len(p) for _, p, _ in segments)
+        index = [(kind, p) for kind, payloads, _ in segments for p in payloads]   # 全局序号 → (功能, 任务)
+        after = {k for k in AFTER_KINDS if getattr(self, "after_snapshot", {}).get(k)}
+        got = {}
+
+        def status(i, n, st, info=None):
+            self.msg_q.put(("status", i, st, info))
+            if st == "ok" and 1 <= i <= len(index) and index[i - 1][0] in after:
+                kind, payload = index[i - 1]
+                got.setdefault(kind, []).append((payload, _result_info(info)[0]))
         try:
             # 所有功能共用一个浏览器：一个功能做完只回首页，再进入下一个功能，不重启浏览器、不重新登录
             res = core.run_all([(KINDS[kind][1].ADAPTER, payloads) for kind, payloads, _ in segments], user, pwd,
-                               status_fn=lambda i, n, st, info=None: self.msg_q.put(("status", i, st, info)))
+                               status_fn=status)
             n_ok = len(res)
+            if got and not (core.STOP_EVENT is not None and core.STOP_EVENT.is_set()):
+                self.msg_q.put(("note", "正在整理成 R 文件 …"))
+                try:
+                    import app_fpf
+                    for kind, items in got.items():
+                        app_fpf.after_download(kind, items, core.log)
+                except Exception as e:
+                    core.log(f"整理成 R 文件失败（下载的文件不受影响）：{type(e).__name__}: {e}")
             self.msg_q.put(("done", n_ok, total))
         except core.StopRequested:
             self.msg_q.put(("done", n_ok, total))
@@ -2689,6 +2766,8 @@ class App:
                     self._append_log(payload[0])
                 elif kind == "status":
                     self._on_status(*payload)
+                elif kind == "note":
+                    self.status_var.set(payload[0])
                 elif kind == "progress":
                     n, total, unit = payload
                     if self.cur_task is not None:
@@ -3079,6 +3158,8 @@ class App:
             pass
 
     def _on_close(self):
+        if self.proc and self.proc.busy() and not messagebox.askyesno("退出", "数据处理还在进行，确定要退出吗？"):
+            return
         if self.running:
             if not messagebox.askyesno("退出", "下载正在进行，确定要退出吗？\n（退出后本次下载将中断）"):
                 return
@@ -3087,6 +3168,8 @@ class App:
             # 非守护线程：确保看不见的后台浏览器被关掉后进程才退出
             threading.Thread(target=core.force_quit, daemon=False).start()
         self._save_settings()
+        if self.proc:
+            self.proc.save_cfg()
         try:
             self.log_file.close()
         except Exception:
@@ -3230,10 +3313,19 @@ def main():
         i = args.index("--update") + 1
         import yz_update
         return yz_update.update_from_file(args[i]) if i < len(args) else 2
+    import app_fpf
+    if app_fpf.is_command_line(args):              # 数据处理的命令行：--cli / --judge（和独立版 FPF 相同）
+        return app_fpf.run_command_line(args)
     if os.name == "nt":
         try:
             import ctypes
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+        try:
+            # 有了自己的应用 ID，任务栏才显示窗口图标；否则显示 exe 自带的图标（小更新不会换 exe）
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
         except Exception:
             pass
     root = tk.Tk()
