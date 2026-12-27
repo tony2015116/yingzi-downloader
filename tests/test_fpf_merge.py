@@ -131,7 +131,7 @@ def test_after_download_failure_does_not_raise(tmp_path):
     s = tmp_path / "母猪档案"
     _xlsx(str(s / "母猪档案_大庆一场_后备生产阶段_2条_20261101_0805.xlsx"), [["耳号"], ["B1"]])   # 缺「品种品系」
     lines = []
-    assert app_fpf.after_download("sowfile", str(s), lines.append) == []
+    assert app_fpf.after_download("sow", str(s), lines.append) == []
     assert any("整理失败" in ln for ln in lines)
 
 
@@ -154,3 +154,11 @@ def test_after_download_sow_end_to_end(tmp_path):
     out = app_fpf.after_download("report", str(root), lambda s: None, alerts)
     assert out == [str(root / "母猪综合查询_配种.rds")]
     assert os.path.exists(str(root / "母猪综合查询_配种_完整合并.rds")) and not alerts
+
+
+def test_after_kinds_match_downloader_kinds():
+    """v1.5.0 的问题：母猪档案在下载器里的键是 "sow"，写成了 "sowfile"，点开始后取不到文件夹、下载线程没启动。"""
+    pytest.importorskip("tkinter")
+    import app_gui
+    assert set(app_gui.AFTER_KINDS) <= set(app_gui.KINDS)
+    assert set(app_fpf.AFTER_KINDS) == set(app_gui.AFTER_KINDS)

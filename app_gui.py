@@ -244,7 +244,7 @@ def _result_info(info):
     return str(info or ""), "", None
 
 
-AFTER_KINDS = ("report", "transfer", "sowfile")      # 可以「下载后整理成 R 文件」的功能（见 app_fpf.AFTER_KINDS）
+AFTER_KINDS = ("report", "transfer", "sow")          # 可以「下载后整理成 R 文件」的功能，键同 KINDS（见 app_fpf.AFTER_KINDS）
 APP_USER_MODEL_ID = "tony2015116.YingziDownloader"   # 与安装程序里快捷方式的 AppUserModelID 一致
 
 
@@ -299,6 +299,7 @@ class App:
         self._last_sched_check = 0
         self.scale = max(1.0, root.winfo_fpixels("1i") / 96.0)
 
+        root.report_callback_exception = self._on_tk_error   # 界面里的出错写进日志（以前会被悄悄吞掉）
         rotated = core.rotate_file(LOG_PATH)               # 日志超过 5 MB 自动换新文件，保留 3 份旧的
         self.log_file = open(LOG_PATH, "a", encoding="utf-8")
         cleaned = core.clean_debug()                       # 出错截图只留 30 天内、最多 200 个
@@ -705,6 +706,18 @@ class App:
         self._build_log(self.paned)
         self._build_bottom_bar(outer)
 
+    def _on_tk_error(self, exc, val, tb):
+        import traceback
+        text = "".join(traceback.format_exception(exc, val, tb))
+        try:
+            self._append_log(f"程序出错：{exc.__name__}: {val}（详细见日志文件）")
+            self.log_file.write(text + "\n")
+            self.log_file.flush()
+        except Exception:
+            sys.stderr.write(text)
+        if getattr(self, "running", False) and not (getattr(self, "worker", None) and self.worker.is_alive()):
+            self._set_running(False)                   # 下载线程没在跑：别一直显示「正在运行」
+
     def _schema_alert(self, alerts):
         """下载后整理时发现表头有变化：日志里标红，界面弹窗提醒（定时下载不弹窗，只写日志）。"""
         for a in alerts:
@@ -723,7 +736,9 @@ class App:
         按「数据处理」页里的设置合并整理成 .rds。"""
         if not hasattr(self, "after_vars"):
             self.after_vars = {}
-        saved = self.settings.get("fpf_after") or {}
+        saved = dict(self.settings.get("fpf_after") or {})
+        if "sowfile" in saved and "sow" not in saved:                 # v1.3–1.5 把母猪档案记成了 "sowfile"
+            saved["sow"] = saved["sowfile"]
         v = tk.BooleanVar(value=bool(saved.get(kind, True)))         # 默认打开
         self.after_vars[kind] = v
         c = ttk.Checkbutton(row, text="下载后整理成 R 文件（.rds）", variable=v)
@@ -1326,7 +1341,7 @@ class App:
                   style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_sow)
         b.pack(side="right")
-        self._after_check(row, "sowfile")
+        self._after_check(row, "sow")
         self.lock_widgets.append(b)
         self._refresh_farm_boxes()
 
@@ -2688,13 +2703,23 @@ class App:
         self.run_t0 = time.time()
         self.cur_task = None
         self.stop_requested = False
+        # 下载后整理用到的设置在主线程先算好；出错只关掉整理，不能让下载卡住
+        try:
+            self.after_snapshot = {k: v.get() for k, v in getattr(self, "after_vars", {}).items()}
+            root_dir = self.dir_var.get().strip() or default_root()
+            self.after_dirs = {k: self._kind_dir(root_dir, k) for k in AFTER_KINDS}
+        except Exception as e:
+            self.after_snapshot, self.after_dirs = {}, {}
+            self._append_log(f"警告：下载后整理的设置有误，本次不整理（{type(e).__name__}: {e}）")
         self._set_running(True)
         self._append_log(f"开始下载 {len(run)} 个任务（{'后台运行' if core.HEADLESS else '显示浏览器'}）")
-        self.after_snapshot = {k: v.get() for k, v in getattr(self, "after_vars", {}).items()}
-        root_dir = self.dir_var.get().strip() or default_root()
-        self.after_dirs = {k: self._kind_dir(root_dir, k) for k in AFTER_KINDS}   # 在主线程算好
-        self.worker = threading.Thread(target=self._work, args=(user, pwd, segments), daemon=True)
-        self.worker.start()
+        try:
+            self.worker = threading.Thread(target=self._work, args=(user, pwd, segments), daemon=True)
+            self.worker.start()
+        except Exception as e:                      # 启动不了也要回到可操作状态，不能一直显示「正在启动」
+            self._append_log(f"启动下载失败：{type(e).__name__}: {e}")
+            self._set_running(False)
+            return False
         return True
 
     def _work(self, user, pwd, segments):
@@ -2723,7 +2748,8 @@ class App:
                     import app_fpf
                     alerts = []
                     for kind in got:
-                        app_fpf.after_download(kind, self.after_dirs[kind], core.log, alerts)
+                        if kind in self.after_dirs:
+                            app_fpf.after_download(kind, self.after_dirs[kind], core.log, alerts)
                     if alerts:
                         self.msg_q.put(("schema_alert", alerts))
                 except Exception as e:
