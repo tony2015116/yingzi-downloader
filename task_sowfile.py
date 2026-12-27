@@ -4,7 +4,7 @@
 ================================================================
 首页「养殖生产」→「个体养殖」→「母猪养殖 / 母猪档案」→ 每个任务：
 右上角选场 →「后备/生产阶段」或「仔猪/保育/待售阶段」→ 读取「共 N 条」→「导入导出 → 批量下载数据」
-下载后：保存到「2026年 / 10月」（按下载日期），文件名 母猪档案_{场}_{阶段}_{N}条_{时间}.xlsx；表格最右侧追加「场」「阶段类型」列；
+下载后：直接保存到母猪档案文件夹（不建年 / 月子文件夹），文件名 母猪档案_{场}_{阶段}_{N}条_{时间}.xlsx；表格最右侧追加「场」「阶段类型」列；
 新增「下载信息」工作表；下载目录追加一行到「母猪档案下载记录.csv」。
 
     python task_sowfile.py                                  # 按 CONFIG["TASKS"] 下载
@@ -653,8 +653,8 @@ def download_task(driver, task):
     n = file_rows if file_rows is not None else total
     cnt = f"{n}条" if n is not None else "条数未知"
     stem = sanitize(f"{CONFIG['FILE_PREFIX']}_{farm}_{st['short']}_{cnt}_{time.strftime('%Y%m%d_%H%M')}")
-    today = datetime.date.today()          # 母猪档案是当天的快照：按下载日期放进「年 / 月」文件夹
-    final = move_unique(path, core.period_folder(CONFIG["DOWNLOAD_DIR"], today, today), stem)
+    # 母猪档案是下载当天的快照，文件名里已有下载时间：直接放在母猪档案文件夹里，不再建「年 / 月」子文件夹
+    final = move_unique(path, CONFIG["DOWNLOAD_DIR"], stem)
     _close_new_windows(driver, handles_before)
     rows = annotate_xlsx(final, farm, st, total)
     if rows is not None and total is not None and rows != total:
