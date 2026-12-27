@@ -19,7 +19,8 @@ import time
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".fpf_tool.json")
 
 # 下载器的功能 → 数据处理的任务
-AFTER_KINDS = {"report": "sow", "transfer": "transfer", "sowfile": "archive"}
+# 下载器的功能键（app_gui.KINDS）→ 数据处理的任务。注意下载器里母猪档案的键是 "sow"
+AFTER_KINDS = {"report": "sow", "transfer": "transfer", "sow": "archive"}
 AFTER_HINT = "下载后整理成 R 文件（.rds）"
 
 
