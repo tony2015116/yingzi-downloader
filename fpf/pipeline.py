@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Callable
@@ -117,6 +118,7 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
                  out_path: str | None = None, fmt: str = "rds",
                  rules: BreedRules | None = None,
                  full_out: bool = True, baseline: bool = True, aliases=None,
+                 baseline_key: str | None = None,
                  log=print, **legacy) -> tuple[pd.DataFrame, str | None]:
     """读取 -> 处理 -> 导出
 
@@ -171,6 +173,13 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
         if not keep:
             raise ValueError(f"没有文件名符合规则的文件, 文件名应为:\n  - {tk.filter_hint}")
         files = keep
+    if split_type:
+        return _run_split_by_type(files, task=task, process=process,
+                                  skip="auto" if skip is None else skip,
+                                  header_rows="auto" if header_rows is None else header_rows,
+                                  header_fill=header_fill, sheet=sheet, on_error=on_error, workers=workers,
+                                  options=options, out_path=out_path, fmt=fmt, rules=rules, full_out=full_out,
+                                  baseline=baseline, aliases=aliases, rep=rep, t0=t0)
     rep.info(f"共 {len(files)} 个文件, 标题: {hdr}"
              + (f", 并行 {workers} 进程" if workers > 1 else ""))
 
@@ -194,7 +203,8 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
     sb = None
     if baseline:
         sb = SchemaBaseline()
-        d, when = sb.compare(task, list(raw.columns), aliases or load_aliases(), ignore=[tk.path_col])
+        d, when = sb.compare(baseline_key or task, list(raw.columns), aliases or load_aliases(),
+                             ignore=[tk.path_col])
         if d is not None and not d.empty():
             lines = describe(d)
             rep.danger(f"表头和上次处理时（{esc(when)}）不同, 请核对:", [esc(x) for x in lines])
@@ -223,17 +233,11 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
     written = None
     if out_path:
         rep.h1("导出")
-        if split_type and process and "转移类型" in df.columns:
-            written_all = export_by_type(df, out_path, fmt, rep)
-            written = written_all[0] if written_all else None
-            df.attrs["written_all"] = written_all
-            stem = os.path.splitext(export_path(out_path, fmt))[0]
-        else:
-            with rep.step(f"写出 {fmt}") as st:
-                written = export_data(df, out_path, fmt)
-                st.done = (f"已导出 {{.file {esc(written)}}} "
-                           f"{{.dim ({fmt_size(os.path.getsize(written))})}}")
-            stem = os.path.splitext(written)[0]
+        with rep.step(f"写出 {fmt}") as st:
+            written = export_data(df, out_path, fmt)
+            st.done = (f"已导出 {{.file {esc(written)}}} "
+                       f"{{.dim ({fmt_size(os.path.getsize(written))})}}")
+        stem = os.path.splitext(written)[0]
         if full_out and process:
             if full:
                 with rep.step("写出完整合并数据（处理过、不删列）") as st:
@@ -253,7 +257,7 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
             except OSError:
                 pass
     if sb is not None:
-        sb.update(task, list(raw.columns), ignore=[tk.path_col])
+        sb.update(baseline_key or task, list(raw.columns), ignore=[tk.path_col])
     rep.text("")
     if failures:
         rep.warn(f"有 {len(failures)} 个文件 / 工作表没有读取, 结果中不包含它们 (原因见「读取」部分)")
@@ -272,20 +276,38 @@ def export_path(out_path: str, fmt: str) -> str:
     return out_path if out_path.lower().endswith(ext) else out_path + ext
 
 
-def export_by_type(df: pd.DataFrame, out_path: str, fmt: str, rep) -> list:
-    """猪只转移按「转移类型」(转入 / 转出 / …) 分别导出: 输出名后加「_转入」「_转出」。返回写出的文件。"""
-    stem, ext = os.path.splitext(export_path(out_path, fmt))
-    kinds = df["转移类型"].astype("object").where(df["转移类型"].notna(), "未知")
-    order = sorted(kinds.unique(), key=lambda k: ({"转入": 0, "转出": 1}.get(k, 2), str(k)))
-    out = []
+_TYPE_ORDER = {"转入": 0, "转出": 1}
+
+
+def _run_split_by_type(files, task, out_path, fmt, rep, t0, options, **kw):
+    """猪只转移按转入 / 转出分别「读取 → 处理 → 导出」。
+    转入单和转出单的表头本来就不一样(转入: 原场猪只种类 / 本场猪只种类 / 转入数量; 转出: 猪只种类 / 转出数量),
+    放在一起合并会被当成表头变化报警, 所以先按文件名里的转移类型分组, 每组单独合并, 也单独记「上次的表头」。"""
+    from .transfer import parse_transfer_filename
+    groups: dict = {}
+    for f in files:
+        parts = parse_transfer_filename(os.path.basename(f))
+        groups.setdefault((parts[1] if parts and parts[1] else "其他"), []).append(f)
+    order = sorted(groups, key=lambda k: (_TYPE_ORDER.get(k, 2), k))
+    rep.info(f"按转移类型分别合并: " + "、".join(f"{k} {len(groups[k])} 个文件" for k in order))
+    stem = ext = None
+    if out_path:
+        stem, ext = os.path.splitext(export_path(out_path, fmt))
+        stem = re.sub(r"_(转入|转出)$", "", stem)            # 输出名本来就以 _转入 / _转出 结尾时不重复加
+    dfs, written_all, alerts, unread = [], [], [], []
     for k in order:
-        part = df[kinds == k].reset_index(drop=True)
-        with rep.step(f"写出 {fmt}（{k}）") as st:
-            p = export_data(part, f"{stem}_{k}{ext}", fmt)
-            st.done = (f"已导出{esc(str(k))} {{.file {esc(p)}}} "
-                       f"{{.dim ({fmt_n(len(part))} 行, {fmt_size(os.path.getsize(p))})}}")
-        out.append(p)
-    return out
+        rep.h1(f"{TASKS[task].name}（{k}）")
+        df, w = run_pipeline(groups[k], task=task, options=dict(options), fmt=fmt, log=rep,
+                             out_path=f"{stem}_{k}{ext}" if stem else None,
+                             baseline_key=f"{task}_{k}", **kw)
+        dfs.append(df)
+        if w:
+            written_all.append(w)
+        alerts += [f"{k}：{a}" for a in df.attrs.get("schema_alerts") or []]
+        unread += list(df.attrs.get("unread") or [])
+    out = pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame()
+    out.attrs.update(written_all=written_all, schema_alerts=alerts, unread=unread)
+    return out, (written_all[0] if written_all else None)
 
 
 def write_changes(path: str, changes: list):

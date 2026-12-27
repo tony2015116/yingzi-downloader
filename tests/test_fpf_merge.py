@@ -175,18 +175,25 @@ def test_pipeline_split_transfer_by_type(tmp_path):
     import pandas as pd
     from fpf.pipeline import run_pipeline
     d = tmp_path / "t"
+    # 真实格式：转入单和转出单的表头本来就不同，分开合并时不应报警
     _xlsx(str(d / "ZYIN1_转入_公司内调拨_古平场-金沙一场_后备母猪_2头_20261115.xlsx"),
-          [["耳号", "品种品系"], ["A1", "S332"], ["A2", "托美"]])
+          [["序号", "耳号", "品种品系", "原场猪只种类", "本场猪只种类", "转入数量"],
+           [1, "A1", "S332", "后备母猪", "后备母猪", 1], [2, "A2", "托美", "后备母猪", "后备母猪", 1]])
     _xlsx(str(d / "ZYOUT2_转出_集团外销售_金沙一场-无_生产母猪_1头_20261102.xlsx"),
-          [["耳号", "品种品系"], ["B1", "S332"]])
+          [["序号", "耳号", "品种品系", "猪只种类", "转出数量"], [1, "B1", "S332", "生产母猪", 1]])
     out = str(tmp_path / "结果" / "转移.csv")
     df, written = run_pipeline([str(d)], task="transfer", out_path=out, fmt="csv",
                                options={"split_by_type": True}, log=lambda s: None, baseline=False)
     paths = df.attrs["written_all"]
+    assert df.attrs["schema_alerts"] == []                                     # 不再误报表头不一致
     assert [os.path.basename(p) for p in paths] == ["转移_转入.csv", "转移_转出.csv"] and written == paths[0]
     assert len(pd.read_csv(paths[0], encoding="utf-8-sig")) == 2
     assert len(pd.read_csv(paths[1], encoding="utf-8-sig")) == 1
     assert not os.path.exists(out)
+    # 输出名本来就以 _转入 结尾：不重复加
+    df, written = run_pipeline([str(d)], task="transfer", out_path=str(tmp_path / "结果" / "清洗_转入.csv"),
+                               fmt="csv", options={"split_by_type": True}, log=lambda s: None, baseline=False)
+    assert [os.path.basename(p) for p in df.attrs["written_all"]] == ["清洗_转入.csv", "清洗_转出.csv"]
     # 不勾选：照旧一个文件
     df, written = run_pipeline([str(d)], task="transfer", out_path=out, fmt="csv",
                                log=lambda s: None, baseline=False)
