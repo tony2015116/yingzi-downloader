@@ -89,7 +89,7 @@ _PERF_LOCK = threading.Lock()
 
 
 def _diag_path(name):
-    return os.path.join(_app_dir(), name)
+    return os.path.join(data_dir(), name)
 
 
 def perf(step, seconds, result=""):
@@ -161,6 +161,66 @@ def _app_dir():
     if getattr(sys, "frozen", False):
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.abspath(__file__))
+
+
+DATA_ENV = "YINGZI_DATA_DIR"
+DATA_NAME = "影子科技数据下载器"
+# 安装目录里以前放的用户数据：搬到数据文件夹
+USER_FILES = ["影子科技下载器设置.json", "下载器设置.json", "猪只转移下载器设置.json", "母猪档案下载器设置.json",
+              ".env", "性能记录.csv", "接口记录.jsonl", "影子科技下载器.log"]
+USER_DIRS = ["browser_profile", "debug"]
+
+
+def data_dir():
+    """用户数据（设置、保存的账号、记住的登录、日志、诊断记录）放的地方。
+    安装版放在 %LOCALAPPDATA%\\影子科技数据下载器，不在安装目录里：卸载重装、换安装位置都不会丢。
+    源码运行放在源码文件夹（和以前一样）。可用环境变量 YINGZI_DATA_DIR 指定。"""
+    d = os.environ.get(DATA_ENV)
+    if not d:
+        if getattr(sys, "frozen", False) and os.name == "nt":
+            d = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), DATA_NAME)
+        else:
+            d = _app_dir()
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        d = _app_dir()
+    return d
+
+
+def _env_path():
+    """.env：先看数据文件夹，再看程序文件夹（以前的位置）。"""
+    for d in (data_dir(), _app_dir()):
+        p = os.path.join(d, ".env")
+        if os.path.isfile(p):
+            return p
+    return os.path.join(data_dir(), ".env")
+
+
+def migrate_user_data():
+    """把以前放在安装目录（或解压文件夹）里的用户数据搬到数据文件夹。数据文件夹里已有的不覆盖。
+    设置等小文件复制（原文件留着，旧版本仍能用）；记住的登录（browser_profile）移动。返回搬了哪些。"""
+    old, new = _app_dir(), data_dir()
+    if os.path.normcase(os.path.abspath(old)) == os.path.normcase(os.path.abspath(new)):
+        return []
+    moved = []
+    for name in USER_FILES:
+        src, dst = os.path.join(old, name), os.path.join(new, name)
+        if os.path.isfile(src) and not os.path.exists(dst):
+            try:
+                shutil.copy2(src, dst)
+                moved.append(name)
+            except OSError:
+                pass
+    for name in USER_DIRS:
+        src, dst = os.path.join(old, name), os.path.join(new, name)
+        if os.path.isdir(src) and not os.path.exists(dst):
+            try:
+                shutil.move(src, dst)
+                moved.append(name)
+            except (OSError, shutil.Error):
+                pass
+    return moved
 
 
 def _first_existing(paths):
@@ -861,7 +921,7 @@ def rotate_file(path, max_bytes=5 * 1024 * 1024, keep=3):
 
 def clean_debug(days=30, max_files=200):
     """删掉 debug 文件夹里超过 days 天的出错截图 / 页面源码；文件太多时只保留最新的 max_files 个。"""
-    d = CONFIG.get("DEBUG_DIR") or os.path.join(_app_dir(), "debug")
+    d = CONFIG.get("DEBUG_DIR") or os.path.join(data_dir(), "debug")
     try:
         files = [os.path.join(d, f) for f in os.listdir(d)]
     except OSError:
@@ -883,7 +943,7 @@ def clean_debug(days=30, max_files=200):
 def save_debug(driver, tag):
     """出错时保存截图和页面源码（后台运行时看不到浏览器，这是排查的主要依据）。"""
     try:
-        d = CONFIG.get("DEBUG_DIR") or os.path.join(_app_dir(), "debug")
+        d = CONFIG.get("DEBUG_DIR") or os.path.join(data_dir(), "debug")
         os.makedirs(d, exist_ok=True)
         base = os.path.join(d, f"{time.strftime('%Y%m%d_%H%M%S')}_{sanitize(tag)[:40]}")
         driver.save_screenshot(base + ".png")
@@ -902,7 +962,7 @@ def env_value(key):
     v = os.environ.get(key, "").strip()
     if v:
         return v
-    env_path = os.path.join(_app_dir(), ".env")
+    env_path = _env_path()
     try:
         with open(env_path, "r", encoding="utf-8-sig") as f:
             for line in f:
@@ -968,7 +1028,7 @@ def load_credentials():
     """从环境变量读取账号密码；缺省时读取 exe/脚本同目录的 .env 文件。"""
     user = os.environ.get("YINGZI_USERNAME", "").strip()
     pwd = os.environ.get("YINGZI_PASSWORD", "").strip()
-    env_path = os.path.join(_app_dir(), ".env")
+    env_path = _env_path()
     if (not user or not pwd) and os.path.exists(env_path):
         with open(env_path, "r", encoding="utf-8-sig") as f:
             for line in f:
@@ -1048,7 +1108,7 @@ def _service(kind, path=None):
 
 
 def _profile_root():
-    return CONFIG.get("PROFILE_DIR") or os.path.join(_app_dir(), "browser_profile")
+    return CONFIG.get("PROFILE_DIR") or os.path.join(data_dir(), "browser_profile")
 
 
 def _account_root():
