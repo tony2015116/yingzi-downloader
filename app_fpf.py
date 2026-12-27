@@ -98,11 +98,28 @@ class ProcessPage:
         self._frames["alias"] = self.alias.frame
         if self.cfg.get("tab_key") in self._frames:
             self.nb.select(self._frames[self.cfg["tab_key"]])
+        # 参数一改就保存（停手 0.6 秒后存一次）：「下载后整理」读的是保存的设置，不用再点「开始处理」或重开程序
+        self._save_job = None
+        for obj in list(self.tabs.values()) + [self.breed]:
+            for var in _tk_vars(obj):
+                var.trace_add("write", lambda *a: self.save_soon())
 
     def set_zoom(self, z):
         for f in self._fonts:
             f.configure(size=max(6, round(self.MONO_PT * z)))
         self.ui.refresh()
+
+    def save_soon(self, delay=600):
+        if self._save_job is not None:
+            try:
+                self.root.after_cancel(self._save_job)
+            except Exception:
+                pass
+        self._save_job = self.root.after(delay, self._save_now)
+
+    def _save_now(self):
+        self._save_job = None
+        self.save_cfg()
 
     def save_cfg(self):
         data = dict(self.cfg)
@@ -114,14 +131,28 @@ class ProcessPage:
         except Exception:
             pass
         self.cfg = data
-        try:
-            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        try:                                       # 先写临时文件再替换：下载线程同时读也不会读到半个文件
+            tmp = CONFIG_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, CONFIG_PATH)
         except Exception:
             pass
 
     def busy(self):
         return any(t.running for t in self.tabs.values())
+
+
+def _tk_vars(obj):
+    """对象上的 tkinter 变量（直接的属性，或放在字典里的）。"""
+    import tkinter as tk
+    out = []
+    for v in vars(obj).values():
+        if isinstance(v, tk.Variable):
+            out.append(v)
+        elif isinstance(v, dict):
+            out += [x for x in v.values() if isinstance(x, tk.Variable)]
+    return out
 
 
 class AliasTab:

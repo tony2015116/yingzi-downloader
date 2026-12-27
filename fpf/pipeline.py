@@ -137,6 +137,7 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
     t0 = time.perf_counter()
     tk = TASKS[task]
     options = dict(options or {})
+    split_type = bool(options.pop("split_by_type", False)) and task == "transfer"   # 猪只转移: 按转入 / 转出分别导出
     # 兼容旧参数: processor="仅读取(不处理)", data_type=..., drop_missing_date=...
     if legacy.pop("processor", None) == "仅读取(不处理)":
         process = False
@@ -222,11 +223,17 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
     written = None
     if out_path:
         rep.h1("导出")
-        with rep.step(f"写出 {fmt}") as st:
-            written = export_data(df, out_path, fmt)
-            st.done = (f"已导出 {{.file {esc(written)}}} "
-                       f"{{.dim ({fmt_size(os.path.getsize(written))})}}")
-        stem = os.path.splitext(written)[0]
+        if split_type and process and "转移类型" in df.columns:
+            written_all = export_by_type(df, out_path, fmt, rep)
+            written = written_all[0] if written_all else None
+            df.attrs["written_all"] = written_all
+            stem = os.path.splitext(export_path(out_path, fmt))[0]
+        else:
+            with rep.step(f"写出 {fmt}") as st:
+                written = export_data(df, out_path, fmt)
+                st.done = (f"已导出 {{.file {esc(written)}}} "
+                           f"{{.dim ({fmt_size(os.path.getsize(written))})}}")
+            stem = os.path.splitext(written)[0]
         if full_out and process:
             if full:
                 with rep.step("写出完整合并数据（处理过、不删列）") as st:
@@ -257,6 +264,28 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
     if alerts:
         rep.danger(f"注意：表头有变化（{len(alerts)} 处），结果已按同一列对齐，请核对（见上面「表头」的提醒）")
     return df, written
+
+
+def export_path(out_path: str, fmt: str) -> str:
+    """导出文件的完整路径(补上扩展名), 和 export_data 的规则一致。"""
+    ext = EXPORT_FORMATS[fmt.lower()]
+    return out_path if out_path.lower().endswith(ext) else out_path + ext
+
+
+def export_by_type(df: pd.DataFrame, out_path: str, fmt: str, rep) -> list:
+    """猪只转移按「转移类型」(转入 / 转出 / …) 分别导出: 输出名后加「_转入」「_转出」。返回写出的文件。"""
+    stem, ext = os.path.splitext(export_path(out_path, fmt))
+    kinds = df["转移类型"].astype("object").where(df["转移类型"].notna(), "未知")
+    order = sorted(kinds.unique(), key=lambda k: ({"转入": 0, "转出": 1}.get(k, 2), str(k)))
+    out = []
+    for k in order:
+        part = df[kinds == k].reset_index(drop=True)
+        with rep.step(f"写出 {fmt}（{k}）") as st:
+            p = export_data(part, f"{stem}_{k}{ext}", fmt)
+            st.done = (f"已导出{esc(str(k))} {{.file {esc(p)}}} "
+                       f"{{.dim ({fmt_n(len(part))} 行, {fmt_size(os.path.getsize(p))})}}")
+        out.append(p)
+    return out
 
 
 def write_changes(path: str, changes: list):
