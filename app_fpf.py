@@ -281,7 +281,7 @@ def collect(task, root):
     """root（下载文件夹里这个功能的文件夹）下要合并的同类数据。返回 [(组名, 文件列表（按时间先后）, 说明)]。
     同一份数据下载过多次时只用最新的，避免重复：
       母猪综合查询  按日期字段分组；同一公司的日期范围有重叠时，用最新下载的那份
-      猪只转移      同一单据编号用最新的文件
+      猪只转移      按文件名里的转移类型（转入 / 转出）分开合并；同一单据编号用最新的文件
       母猪档案      同一猪场、同一阶段用最新的一份（档案是某一时刻的全部记录，旧的会和新的重复）"""
     from fpf.archive import parse_archive_filename
     from fpf.transfer import parse_transfer_filename
@@ -327,17 +327,21 @@ def collect(task, root):
             when = (str(parts[3])[:10] + (parts[4] or "")) if parts else ""
         if key is None:
             continue
+        group = (parts[1] or "其他") if task == "transfer" else ""    # 猪只转移按「转入 / 转出」分开合并
         if key in best:
             n_dup += 1
             if when <= best[key][0]:
                 continue
-        best[key] = (when, path)
-    files = [p for _, p in sorted(best.values())]
+        best[key] = (when, path, group)
     note = ""
     if n_dup:
         note = (f"{n_dup} 个文件是同一单据重复下载的，只用了最新的" if task == "transfer"
                 else f"{n_dup} 份同一猪场、同一阶段的旧档案没有用（只用每个猪场每个阶段最新的一份）")
-    return [("", files, note)] if files else []
+    groups = {}
+    for when, path, group in sorted(best.values()):
+        groups.setdefault(group, []).append(path)
+    order = sorted(groups, key=lambda g: ({"转入": 0, "转出": 1}.get(g, 2), g))
+    return [(g, groups[g], note if i == 0 else "") for i, g in enumerate(order)]
 
 
 def _tab_settings(cfg, task):
@@ -364,7 +368,7 @@ def _tab_settings(cfg, task):
 
 def after_download(kind, root, log, alerts=None, force=False):
     """下载完后：把 root（这个功能的下载文件夹）里所有同类数据合并整理成 R 文件，放在 root 里，固定文件名、每次覆盖：
-        母猪综合查询_配种.rds / _分娩 / _断奶（按日期字段分开）、猪只转移.rds、母猪档案.rds
+        母猪综合查询_配种.rds / _分娩 / _断奶（按日期字段分开）、猪只转移_转入.rds / _转出、母猪档案.rds
     参数用「数据处理」页里该功能的设置。母猪综合查询另外导出「_完整合并」（处理过、不删列）。
     没有新数据（结果比所有源文件都新）时跳过，除非 force。返回生成的文件列表；表头有变化时把提醒追加到 alerts。"""
     task = AFTER_KINDS.get(kind)

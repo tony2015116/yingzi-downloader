@@ -63,13 +63,16 @@ def test_collect_sow_groups_and_overlap(tmp_path):
 
 def test_collect_transfer_and_archive_keep_newest(tmp_path):
     t = tmp_path / "猪只转移"
-    a = _xlsx(str(t / "202601" / "ZY1_调拨_汽运_甲场-乙场_后备母猪_2头_20260105.xlsx"), [["x"]])
-    b = _xlsx(str(t / "202602" / "ZY1_调拨_汽运_甲场-乙场_后备母猪_2头_20260105.xlsx"), [["x"]])
-    c = _xlsx(str(t / "202602" / "ZY2_调拨_汽运_甲场-乙场_后备母猪_3头_20260206.xlsx"), [["x"]])
+    a = _xlsx(str(t / "202601" / "ZYOUT1_转出_集团外销售_甲场-无_生产母猪_2头_20260105.xlsx"), [["x"]])
+    b = _xlsx(str(t / "202602" / "ZYOUT1_转出_集团外销售_甲场-无_生产母猪_2头_20260105.xlsx"), [["x"]])
+    c = _xlsx(str(t / "202602" / "ZYOUT2_转出_集团外销售_甲场-无_生产母猪_3头_20260206.xlsx"), [["x"]])
+    i = _xlsx(str(t / "202602" / "ZYIN3_转入_公司内调拨_乙场-甲场_后备公猪+后备母猪_81头_20261115.xlsx"), [["x"]])
     _xlsx(str(t / "202602" / "猪只转移汇总表.xlsx"), [["x"]])
     _touch(a, time.time() - 3600)
-    [(_, files, note)] = app_fpf.collect("transfer", str(t))
-    assert sorted(files) == sorted([b, c]) and "1 个" in note
+    groups = app_fpf.collect("transfer", str(t))
+    assert [g for g, _, _ in groups] == ["转入", "转出"]              # 转入、转出分开合并
+    assert groups[0][1] == [i]
+    assert sorted(groups[1][1]) == sorted([b, c]) and "1 个" in groups[0][2]
 
     s = tmp_path / "母猪档案"
     o = _xlsx(str(s / "母猪档案_大庆一场_后备生产阶段_2条_20261101_0805.xlsx"), [["x"]])
@@ -86,14 +89,17 @@ def test_collect_nothing():
 
 def test_after_download_whole_folder_and_skip_when_unchanged(tmp_path):
     t = tmp_path / "猪只转移"
-    _xlsx(str(t / "202601" / "ZY1_调拨_汽运_金沙一场-郭祥一场_后备母猪_2头_20260105.xlsx"),
+    _xlsx(str(t / "202601" / "ZYOUT1_转出_集团外销售_金沙一场-无_生产母猪_2头_20260105.xlsx"),
           [["耳号", "品种品系"], ["A1", "S332"], ["A2", "托美"]])
-    _xlsx(str(t / "202602" / "ZY2_调拨_汽运_金沙一场-郭祥一场_后备母猪_1头_20260205.xlsx"),
+    _xlsx(str(t / "202602" / "ZYOUT2_转出_集团外销售_金沙一场-无_生产母猪_1头_20260205.xlsx"),
           [["耳号", "品种品系"], ["A3", "S332"]], extra_sheet=[["说明", "不是数据"]])
+    _xlsx(str(t / "202602" / "ZYIN3_转入_公司内调拨_古平场-金沙一场_后备母猪_1头_20260215.xlsx"),
+          [["耳号", "品种品系"], ["B1", "S332"]])
     lines = []
     out = app_fpf.after_download("transfer", str(t), lines.append)
-    assert out == [str(t / "猪只转移.rds")] and os.path.getsize(out[0]) > 50
-    assert any("2 个文件" in ln for ln in lines)
+    assert out == [str(t / "猪只转移_转入.rds"), str(t / "猪只转移_转出.rds")]
+    assert all(os.path.getsize(o) > 50 for o in out)
+    assert any("猪只转移_转出.rds" in ln and "2 个文件" in ln for ln in lines)
     lines.clear()
     assert app_fpf.after_download("transfer", str(t), lines.append) == []         # 没有新数据：跳过
     assert any("没有新下载的数据" in ln for ln in lines)
@@ -113,7 +119,7 @@ def test_default_reads_first_sheet_only(tmp_path):
     _xlsx(str(t / "ZY1_调拨_汽运_甲场-乙场_后备母猪_2头_20260105.xlsx"),
           [["耳号", "品种品系"], ["A1", "S332"]], extra_sheet=[["耳号", "品种品系"], ["B1", "托美"]])
     out = app_fpf.after_download("transfer", str(t), lambda s: None)
-    assert out == [str(t / "猪只转移.csv")]
+    assert out == [str(t / "猪只转移_调拨.csv")]
     assert len(pd.read_csv(out[0], encoding="utf-8-sig")) == 1                     # 默认只读第一个工作表
 
 
