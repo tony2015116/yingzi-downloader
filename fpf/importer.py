@@ -501,12 +501,21 @@ def unify_tables(tables: list[pd.DataFrame], labels: list[str], ignore: list, re
         for c in u.diffs[i].missing:
             info["changes"].append((labels[i], "缺少的列", c, ""))
     # 报告：差别一样的表放在一起说
+    # 只是列名写法不同（括号全角半角、空格、单位写法）且已自动合并的，只提示，不报警
     groups: dict = {}
+    spelled: list = []
     for i, d in enumerate(u.diffs):
         if i == u.ref or d.empty():
             continue
+        if not (d.missing or d.added or d.suspect or d.units):
+            spelled += d.renamed
+            continue
         groups.setdefault(tuple(describe(d)), []).append(labels[i])
     info["diffs"] = [(list(k), v) for k, v in groups.items()]
+    if spelled:
+        uniq = list(dict.fromkeys(spelled))
+        rep.info(f"有 {len(uniq)} 处列名写法不同（括号、空格、单位写法等）, 已按同一列合并:",
+                 [esc(f"「{a}」→「{b}」") for a, b in uniq[:6]] + ([f"… 还有 {len(uniq) - 6} 处"] if len(uniq) > 6 else []))
     if groups:
         n_diff = sum(len(v) for v in groups.values())
         rep.danger(f"表头不一致：{n_diff} 个表和「{esc(labels[u.ref])}」（作为参照，通常是最新的文件）不同，"

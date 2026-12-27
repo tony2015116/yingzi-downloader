@@ -291,7 +291,7 @@ class TaskTab:
         self.label(f, row, 2, "并行进程")
         ttk.Spinbox(f, textvariable=self.v["workers"], from_=1, to=16, width=6).grid(
             row=row, column=3, sticky="w", **PAD)
-        self.tip(f, row, 4, "工作表: 1=第一个, 全部=所有; 也可填 Sheet1,数据", span=3)
+        self.tip(f, row, 4, "工作表: 1=第一个, 全部=所有", span=3)
         row += 1
         ttk.Checkbutton(f, text="跳过读不了的文件", variable=self.v["skip_bad"]).grid(
             row=row, column=0, columnspan=2, sticky="w", **PAD)
@@ -521,7 +521,21 @@ def _archive_params(tab: TaskTab, f, cfg):
         row=row + 1, column=0, columnspan=8, sticky="w", padx=6)
 
 
-TAB_SPECS = [("sow", _sow_params), ("transfer", _transfer_params), ("archive", _archive_params)]
+def _merge_params(tab: TaskTab, f, cfg):
+    """遗传性状 / 育种值 / 系谱: 只合并(没有清洗规则)。"""
+    row = tab.add_read_controls(f, 0)
+    v_dedupe = tk.BooleanVar(value=cfg.get("dedupe", True))
+    tab.opt_vars.update(dedupe=v_dedupe)
+    ttk.Checkbutton(f, text="同一个体只保留最新下载的记录（按国标编码去重）", variable=v_dedupe).grid(
+        row=row - 1, column=4, columnspan=4, sticky="w", **PAD)
+    tab.tip(f, row, 0, "这类数据没有清洗规则, 只合并: 按列名对齐、所有列都保留, 文件按修改时间先后读取(最新的在最后),"
+                       " 序号重新编号。", span=8)
+    tab.tip(f, row + 1, 0, f"只读取文件名以「{tab.task.filter_hint.split('…')[0]}」开头的文件"
+                           "(下载器导出的文件名); 可以直接添加整个下载文件夹。", span=8)
+
+
+TAB_SPECS = [("sow", _sow_params), ("transfer", _transfer_params), ("archive", _archive_params),
+             ("genetic", _merge_params), ("ebv", _merge_params), ("pedigree", _merge_params)]
 
 
 # ==============================================================================

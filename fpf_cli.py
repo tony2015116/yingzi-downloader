@@ -24,8 +24,9 @@ from fpf.app_io import (APP_NAME, APP_VERSION, log_path_for, parse_sheet, report
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="影子科技数据下载器", description=f"{APP_NAME} v{APP_VERSION}")
     p.add_argument("--cli", nargs="+", metavar="PATH", help="xlsx 文件或文件夹(可多个)")
-    p.add_argument("--task", default="sow", choices=["sow", "transfer", "archive"],
-                   help="sow=母猪综合查询(默认), transfer=猪只转移, archive=母猪档案")
+    p.add_argument("--task", default="sow", choices=["sow", "transfer", "archive", "genetic", "ebv", "pedigree"],
+                   help="sow=母猪综合查询(默认), transfer=猪只转移, archive=母猪档案; "
+                        "genetic=遗传性状 / ebv=育种值 / pedigree=系谱(只合并)")
     p.add_argument("-o", "--out", required=False, help="输出文件路径")
     p.add_argument("-f", "--format", default="rds", choices=["rds", "csv"])
     p.add_argument("--read-only", action="store_true", help="只读取合并, 不处理")
