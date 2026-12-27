@@ -133,8 +133,11 @@ def _base_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
-SETTINGS_PATH = os.path.join(_base_dir(), "影子科技下载器设置.json")
-LOG_PATH = os.path.join(_base_dir(), "影子科技下载器.log")
+# 设置、保存的账号、日志放在数据文件夹（安装版：%LOCALAPPDATA%\影子科技数据下载器），卸载重装不丢
+MIGRATED = core.migrate_user_data()
+DATA_DIR = core.data_dir()
+SETTINGS_PATH = os.path.join(DATA_DIR, "影子科技下载器设置.json")
+LOG_PATH = os.path.join(DATA_DIR, "影子科技下载器.log")
 
 
 def _read_json(path):
@@ -151,9 +154,9 @@ def load_settings():
     s = _read_json(SETTINGS_PATH)
     if s:
         return s
-    old_r = _read_json(os.path.join(_base_dir(), "下载器设置.json"))
-    old_t = _read_json(os.path.join(_base_dir(), "猪只转移下载器设置.json"))
-    old_s = _read_json(os.path.join(_base_dir(), "母猪档案下载器设置.json"))
+    old_r = _read_json(os.path.join(DATA_DIR, "下载器设置.json"))
+    old_t = _read_json(os.path.join(DATA_DIR, "猪只转移下载器设置.json"))
+    old_s = _read_json(os.path.join(DATA_DIR, "母猪档案下载器设置.json"))
     for o in (old_r, old_s, old_t):
         for k in ("headless", "keep_login"):
             if k in o and k not in s:
@@ -324,6 +327,9 @@ class App:
             self._append_log("日志文件超过 5 MB，旧日志已改名为「影子科技下载器.log.1」")
         if cleaned:
             self._append_log(f"已清理 debug 文件夹里 {cleaned} 个过期的出错截图 / 页面文件（保留 30 天内）")
+        if MIGRATED:
+            self._append_log(f"设置、保存的账号、记住的登录等已搬到数据文件夹 {DATA_DIR}，"
+                             f"以后卸载重装也不会丢（{'、'.join(MIGRATED)}）")
         if selftest:
             return
         self._handle_cli()
@@ -1953,6 +1959,8 @@ class App:
         outer.add(card, weight=2)
         b = ttk.Button(head, text="清空", style="Chip.TButton", command=self._clear_log)
         b.pack(side="left", padx=(12, 0))
+        ttk.Button(head, text="打开数据文件夹", style="Chip.TButton",
+                   command=lambda: _open_path(DATA_DIR)).pack(side="left", padx=(6, 0))
         f.rowconfigure(0, weight=1)
         f.columnconfigure(0, weight=1)
         box = tk.Frame(f, bg=C["log_bg"], highlightthickness=1, highlightbackground=C["border"])
