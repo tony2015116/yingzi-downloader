@@ -2101,7 +2101,8 @@ class App:
         cols = ("seq", "kind", "desc", "status", "count", "elapsed", "file")
         heads = {"seq": "#", "kind": "功能", "desc": "任务内容", "status": "状态", "count": "数量（条）",
                  "elapsed": "耗时", "file": "保存位置 / 说明"}
-        widths = {"seq": 42, "kind": 100, "desc": 320, "status": 90, "count": 120, "elapsed": 72, "file": 460}
+        # 最后一列会自动拉宽填满（_fill_tree_width）；这里只是最小宽度，不让表格把窗口撑得太宽
+        widths = {"seq": 42, "kind": 100, "desc": 320, "status": 110, "count": 100, "elapsed": 72, "file": 220}
         self.col_widths = widths
         box = tk.Frame(f, bg=C["card"], highlightthickness=1, highlightbackground=C["border"])
         box.grid(row=0, column=0, sticky="nsew")
@@ -2243,13 +2244,19 @@ class App:
         self.start_btn.grid(row=0, column=5)
 
     def _fit_window(self):
+        """打开时的窗口大小：按内容来，不铺满屏幕——宽度刚好放下各页的条件和按钮，
+        高度在内容之外给任务列表多留大约 5 行；屏幕放不下时再缩到屏幕可用区域。想要大窗口点「最适窗口」或最大化。"""
         self.root.update_idletasks()
-        sw_, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        w = min(max(self.px(1100), self.root.winfo_reqwidth()), sw_ - 40)
-        h = max(min(self.px(1000), sh - 80), min(self.root.winfo_reqheight(), sh - 80))
-        x, y = max((sw_ - w) // 2, 0), max((sh - h) // 2 - 20, 0)
+        x0, y0, aw, ah = self._work_area(self.root)
+        frame_w, frame_h = self.px(16), self.px(40)              # 窗口边框 + 标题栏
+        max_w, max_h = aw - frame_w, ah - frame_h
+        rows = 5 * self._row_h()
+        w = min(max(int(self.px(1080) * self.zoom), self.root.winfo_reqwidth()), max_w)
+        h = min(max(self.root.winfo_reqheight() + rows, int(self.px(640) * self.zoom)), max_h)
+        x = x0 + max((aw - w - frame_w) // 2, 0)
+        y = y0 + max((ah - h - frame_h) // 2, 0)
         self.root.geometry(f"{w}x{h}+{x}+{y}")
-        self.root.minsize(min(self.px(900), sw_ - 40), min(self.px(660), sh - 80))
+        self.root.minsize(min(self.px(900), max_w), min(self.px(600), max_h))
 
     @staticmethod
     def _work_area(root):
