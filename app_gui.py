@@ -110,8 +110,11 @@ def dir_usable(path):
 
 STATE_TEXT = {"wait": "○  等待", "start": "◐  下载中", "ok": "✔  完成", "empty": "–  无数据", "fail": "✘  失败",
               "stopped": "■  已停止", "cancel": "·  未执行", "skip": "↷  已存在·跳过"}
-STATE_COLOR = {"wait": "#6B7280", "start": "#2563EB", "ok": "#15803D", "empty": "#A16207", "fail": "#DC2626",
-               "stopped": "#EA580C", "cancel": "#9CA3AF", "skip": "#0F766E"}
+STATE_COLOR = {"wait": "#5B6570", "start": "#9A5B00", "ok": "#0F7A3C", "empty": "#7A5D00", "fail": "#B42318",
+               "stopped": "#B54708", "cancel": "#6B7280", "skip": "#1F6F8B"}
+# 任务列表整行底色：一眼看出哪些完成、哪些失败（等待中的不上色）
+STATE_BG = {"start": "#FFF4D6", "ok": "#E8F5EC", "empty": "#FBF6E2", "fail": "#FDE8E7",
+            "stopped": "#FFEFE0", "cancel": "#F1F2F4", "skip": "#E8F2F6"}
 
 # 配色
 C = {
@@ -2110,9 +2113,12 @@ class App:
             # 列不自动挤压：内容放不下时出现左右滚动条（也可 Shift + 滚轮左右滑动）
             self.tree.column(c, width=int(self.px(widths[c]) * self.zoom), minwidth=self.px(36),
                              anchor="w" if c in ("file", "desc") else "center", stretch=False)
+        self.tree.tag_configure("odd", background=C["stripe"])          # 先配：后配的标签优先，状态底色盖过斑马纹
         for st, color in STATE_COLOR.items():
-            self.tree.tag_configure(st, foreground=color)
-        self.tree.tag_configure("odd", background=C["stripe"])
+            if st in STATE_BG:
+                self.tree.tag_configure(st, foreground=color, background=STATE_BG[st])
+            else:
+                self.tree.tag_configure(st, foreground=color)
         sb = ttk.Scrollbar(box, orient="vertical", command=self.tree.yview)
         hsb = ttk.Scrollbar(box, orient="horizontal", command=self.tree.xview)
         self.tree.configure(yscrollcommand=sb.set, xscrollcommand=hsb.set)
