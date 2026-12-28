@@ -462,7 +462,7 @@ class TaskTab:
                 info += ("\n\n⚠ 表头有变化，已按同一列对齐，请核对：\n"
                          + "\n".join("· " + a for a in alerts[:4])
                          + (f"\n… 还有 {len(alerts) - 4} 处" if len(alerts) > 4 else "")
-                         + "\n\n详细见导出文件旁的「列变化记录.csv」")
+                         + "\n\n哪些文件不同见导出文件旁的「文件核对.csv」，具体改了哪些列见「列变化记录.csv」")
             if unread:
                 names = "\n".join(os.path.basename(p) + (f" [{sh}]" if sh else "")
                                   for p, sh, _ in unread[:5])

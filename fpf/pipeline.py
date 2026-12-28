@@ -214,11 +214,13 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
               for lines, who in info.get("diffs", [])]
     changes = list(info.get("changes", []))
     sb = None
+    base_diff = base_when = None
     if baseline:
         sb = SchemaBaseline()
         d, when = sb.compare(baseline_key or task, list(raw.columns), aliases or load_aliases(),
                              ignore=[tk.path_col])
         if d is not None and not d.empty():
+            base_diff, base_when = d, when
             lines = describe(d)
             rep.danger(f"表头和上次处理时（{esc(when)}）不同, 请核对:", [esc(x) for x in lines])
             alerts.append(f"和上次处理时（{when}）相比：{'；'.join(lines)}")
@@ -267,6 +269,17 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
         elif os.path.exists(log_path):
             try:
                 os.remove(log_path)                 # 上次留下的记录已经过时
+            except OSError:
+                pass
+        check_path = stem + "_文件核对.csv"
+        rows = file_check_rows(info, base_diff, base_when, failures) if (alerts or failures) else []
+        if rows:
+            write_file_check(check_path, rows)
+            n_bad = sum(1 for r in rows if r[0] != "一致")
+            rep.info(f"文件核对清单（{n_bad} 个文件 / 工作表有问题，排在最前面）: {{.file {esc(check_path)}}}")
+        elif os.path.exists(check_path):
+            try:
+                os.remove(check_path)
             except OSError:
                 pass
     if sb is not None:
@@ -322,6 +335,59 @@ def _run_split_by_type(files, task, out_path, fmt, rep, t0, options, **kw):
     out.attrs.update(written_all=written_all, schema_alerts=alerts, unread=unread,
                      out_base=(stem + ext) if stem else None)   # 不带 _转入 / _转出 的输出名：界面回填、日志用它
     return out, (written_all[0] if written_all else None)
+
+
+_CHECK_HEAD = ["状态", "文件", "工作表", "列数", "和参照文件相比", "和上次处理相比", "修改时间", "完整路径"]
+
+
+def file_check_rows(info: dict, base_diff=None, base_when=None, failures=()) -> list:
+    """「文件核对」清单：每个读到的文件 / 工作表一行，标出列名、列数和别的不同的，有问题的排在前面。
+    参照文件 = 合并时作为标准的那个（最后一个，通常是最新下载的）；
+    「和上次相比」= 这次多出的列这个文件有没有、上次有的列这个文件缺不缺。"""
+    from .schema import describe
+    rows = []
+    ref = info.get("ref")
+    for t in info.get("tables") or []:
+        path, sheet = t.get("source") or (t["label"], "")
+        d = t["diff"]
+        notes_ref = "（参照文件）" if t.get("ref") else "；".join(describe(d))
+        bad_ref = bool(d.missing or d.added or d.suspect or d.units)
+        notes_base, bad_base = "", False
+        if base_diff is not None:
+            cols = t.get("cols") or set()
+            add = [c for c in base_diff.added if c in cols]
+            miss = [c for c in base_diff.missing if c not in cols]
+            sus = [f"「{a}」↔「{b}」" for a, b in base_diff.suspect if a in cols]
+            bits = ([f"多出：{'、'.join(add)}"] if add else []) + ([f"缺少：{'、'.join(miss)}"] if miss else []) \
+                + ([f"疑似改名：{'、'.join(sus)}"] if sus else [])
+            if bits:
+                bad_base = True
+                notes_base = f"（上次 {base_when}）" + "；".join(bits)
+        status = ("和参照文件、上次都不同" if bad_ref and bad_base else "和参照文件不同" if bad_ref
+                  else "和上次不同" if bad_base else "一致")
+        rows.append([status, os.path.basename(path), sheet, t["ncols"], notes_ref, notes_base,
+                     _mtime_text(path), path])
+    for path, sheet, why in failures or []:
+        rows.append(["读不了", os.path.basename(path), sheet or "", "", str(why).splitlines()[0] if why else "",
+                     "", _mtime_text(path), path])
+    order = {"读不了": 0, "和参照文件、上次都不同": 1, "和参照文件不同": 2, "和上次不同": 3, "一致": 4}
+    rows.sort(key=lambda r: (order.get(r[0], 5), r[6], r[1]))
+    return rows
+
+
+def _mtime_text(path) -> str:
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(path)))
+    except (OSError, TypeError, ValueError):
+        return ""
+
+
+def write_file_check(path: str, rows: list):
+    import csv
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(_CHECK_HEAD)
+        w.writerows(rows)
 
 
 def write_changes(path: str, changes: list):

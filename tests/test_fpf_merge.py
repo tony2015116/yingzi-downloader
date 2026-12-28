@@ -274,3 +274,42 @@ def test_merge_only_tab_options(tmp_path):
     assert df.set_index("国标编码")["TPI"].to_dict() == {"A": 9, "B": 2}        # 保留新下载的 A
     df, _ = run_pipeline([str(d)], task="ebv", options={"dedupe": False}, log=lambda s: None, baseline=False)
     assert len(df) == 3
+
+
+# --------------------------------------------------------------------------- 文件核对清单
+def test_file_check_list_marks_odd_files(tmp_path):
+    import csv
+    from fpf.pipeline import run_pipeline
+    t = tmp_path / "猪只转移"
+    head = ["序号", "耳号", "品种品系", "猪只种类", "转出数量"]
+    a = _xlsx(str(t / "ZYOUT1_转出_集团外销售_金沙一场-无_生产母猪_1头_20261101.xlsx"), [head, [1, "A1", "S332", "生产母猪", 1]])
+    b = _xlsx(str(t / "ZYOUT2_转出_集团外销售_金沙一场-无_生产母猪_1头_20261102.xlsx"), [head, [1, "A2", "S332", "生产母猪", 1]])
+    out = str(tmp_path / "结果" / "转出.csv")
+    check = str(tmp_path / "结果" / "转出_文件核对.csv")
+    run = lambda: run_pipeline([str(t)], task="transfer", out_path=out, fmt="csv",       # noqa: E731
+                               log=lambda s: None, baseline_key="transfer_转出")
+    run()
+    assert not os.path.exists(check)                                       # 都一致：不生成
+    # 新下载的文件多了一列（平台加列）
+    c = _xlsx(str(t / "ZYOUT3_转出_集团外销售_金沙一场-无_生产母猪_1头_20261103.xlsx"),
+              [head + ["胎龄"], [1, "A3", "S332", "生产母猪", 1, 3]])
+    for i, p in enumerate((a, b, c)):
+        _touch(p, 1_800_000_000 + i * 60)
+    df, _ = run()
+    with open(check, encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 3 and df.attrs["schema_alerts"]
+    by = {r["文件"]: r for r in rows}
+    new = by[os.path.basename(c)]
+    assert rows[0]["文件"] == new["文件"] or rows[0]["状态"] != "一致"     # 有问题的排在前面
+    assert new["状态"] == "和上次不同" and "多出：胎龄" in new["和上次处理相比"] and new["列数"] == "6"
+    assert new["和参照文件相比"] == "（参照文件）"
+    old = by[os.path.basename(a)]
+    assert old["状态"] == "和参照文件不同" and "缺少：胎龄" in old["和参照文件相比"] and old["列数"] == "5"
+    assert old["完整路径"] == a and old["修改时间"]
+    # 再整理一次：表头和上次一样了，文件之间仍不同 → 清单还在；把旧文件删掉、全都一致 → 清单删除
+    run()
+    assert os.path.exists(check)
+    os.remove(a), os.remove(b)
+    run()
+    assert not os.path.exists(check)
