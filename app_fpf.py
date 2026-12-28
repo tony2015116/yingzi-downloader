@@ -467,7 +467,10 @@ def after_download(kind, root, log, alerts=None, force=False):
             df, path = run_pipeline(files, task=task, skip=st["skip"], header_rows=st["header_rows"],
                                     header_fill=st["header_fill"], sheet=st["sheet"], on_error=st["on_error"],
                                     workers=st["workers"], options=options, out_path=out, fmt=st["fmt"],
-                                    rules=rules, log=rep)
+                                    rules=rules, log=rep,
+                                    # 「上次的表头」按组分开记：转入和转出（各性状、各页签）的表头本来就不同，
+                                    # 共用一条会互相比较而误报；和数据处理页分开导出用的是同一套名字
+                                    baseline_key=f"{task}_{label}" if label else task)
             if path:
                 written.append(path)
             if alerts is not None:

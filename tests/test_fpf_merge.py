@@ -106,6 +106,20 @@ def test_after_download_whole_folder_and_skip_when_unchanged(tmp_path):
     assert app_fpf.after_download("transfer", str(t), lines.append, force=True) == out
 
 
+def test_after_download_no_false_alarm_between_in_and_out(tmp_path):
+    """实际出过的问题（v1.6.2）：下载后整理时转入、转出共用一条「上次的表头」，转出拿转入的表头比，误报改名/缺列。"""
+    t = tmp_path / "猪只转移"
+    _xlsx(str(t / "ZYIN1_转入_公司内调拨_古平场-金沙一场_后备母猪_1头_20261115.xlsx"),
+          [["序号", "耳号", "品种品系", "原场猪只种类", "本场猪只种类", "转入数量"], [1, "A1", "S332", "后备母猪", "后备母猪", 1]])
+    _xlsx(str(t / "ZYOUT2_转出_集团外销售_金沙一场-无_生产母猪_1头_20261102.xlsx"),
+          [["序号", "耳号", "品种品系", "猪只种类", "转出数量"], [1, "B1", "S332", "生产母猪", 1]])
+    for _ in range(2):
+        alerts = []
+        assert len(app_fpf.after_download("transfer", str(t), lambda s: None, alerts, force=True)) == 2
+        assert alerts == []
+    assert not list(t.glob("*列变化记录*"))
+
+
 def _csv_cfg(extra=None):
     cfg = {"transfer": dict({"format": "csv"}, **(extra or {}))}
     with open(app_fpf.CONFIG_PATH, "w", encoding="utf-8") as f:
