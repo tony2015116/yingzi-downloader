@@ -485,8 +485,11 @@ def _navigate_panel_to(driver, part, year, month, max_clicks=40):
 
 def _panel_jump_to(driver, part, year, month):
     """把单个日历面板跳到指定年月：年选择 → 目标年，月选择 → 目标月。"""
-    if _panel_ym(part) == (year, month):
+    cur = _panel_ym(part)
+    if cur == (year, month):
         return True
+    if cur and cur[0] == year:
+        return _panel_pick_month(part, year, month)     # 年份已对：直接选月（再选一次年份会把月份重置成 1 月）
     ysel = _find_vis(part, [(By.CSS_SELECTOR, ".davinci-calendar-year-select")], 2)
     if ysel is None:
         return False
@@ -517,7 +520,10 @@ def _panel_jump_to(driver, part, year, month):
         if ytd is None:
             return False
     _raw_click(ytd)
+    return _panel_pick_month(part, year, month)
 
+
+def _panel_pick_month(part, year, month):
     msel = _find_vis(part, [(By.CSS_SELECTOR, ".davinci-calendar-month-select")], 2)
     if msel is None:
         return False
@@ -529,8 +535,37 @@ def _panel_jump_to(driver, part, year, month):
                     + [(By.XPATH, f".//td[normalize-space(.)='{t}']") for t in titles], 2)
     if mtd is None:
         return False
+    if "disabled" in (mtd.get_attribute("class") or ""):
+        # 区间日历：左边面板不能翻到右边面板的月份之后（反过来也一样），目标月份是灰的、点了没用。
+        # 先关掉月份面板（点当前选中的月），由调用方把另一个面板挪开再试
+        _close_month_panel(part)
+        return False
     _raw_click(mtd)
     return bool(wait_until(lambda: _panel_ym(part) == (year, month), 2, poll=0.15))
+
+
+def _close_month_panel(part):
+    cells = [c for c in part.find_elements(By.CSS_SELECTOR, ".davinci-calendar-month-panel-cell")
+             if c.is_displayed() and "disabled" not in (c.get_attribute("class") or "")]
+    if not cells:
+        return
+    sel = [c for c in cells if "selected" in (c.get_attribute("class") or "")]
+    _raw_click((sel or cells)[0])
+    wait_until(lambda: not any(c.is_displayed() for c in
+                               part.find_elements(By.CSS_SELECTOR, ".davinci-calendar-month-panel-cell")), 1.5, poll=0.1)
+
+
+def _goto_panel(driver, part, y, m):
+    return _panel_jump_to(driver, part, y, m) or _navigate_panel_to(driver, part, y, m)
+
+
+def _goto_left(driver, left, right, y, m):
+    """把左边面板翻到 y 年 m 月。左边不能晚于（等于）右边：直接翻不过去时，先把右边翻到下一个月，再翻左边。
+    实际出过的问题：要翻到 2025-03，选完年份后左边是 2025-01、右边跟着变成 2025-02，三月是灰的，点不了。"""
+    if _goto_panel(driver, left, y, m):
+        return True
+    ny, nm = (y, m + 1) if m < 12 else (y + 1, 1)
+    return _goto_panel(driver, right, ny, nm) and _goto_panel(driver, left, y, m)
 
 
 def _click_day(part, y, m, d, timeout=3):
@@ -683,7 +718,7 @@ def set_date_range(driver, label, start, end):
         left = container.find_element(By.CSS_SELECTOR, ".davinci-calendar-range-left")
         right = container.find_element(By.CSS_SELECTOR, ".davinci-calendar-range-right")
 
-        if not (_panel_jump_to(driver, left, sy, sm) or _navigate_panel_to(driver, left, sy, sm)):
+        if not _goto_left(driver, left, right, sy, sm):
             raise RuntimeError(f"日历面板未能翻到开始年月 {start[:7]}")
         if not _click_day(left, sy, sm, sd):
             raise RuntimeError(f"未找到开始日期格子 {start}")
@@ -691,7 +726,7 @@ def set_date_range(driver, label, start, end):
         target = next((p for p in (left, right) if _panel_ym(p) == (ey, em)), None)
         if target is None:
             target = right
-            if not (_panel_jump_to(driver, right, ey, em) or _navigate_panel_to(driver, right, ey, em)):
+            if not _goto_panel(driver, right, ey, em):
                 raise RuntimeError(f"日历面板未能翻到结束年月 {end[:7]}")
         if not _click_day(target, ey, em, ed):
             raise RuntimeError(f"未找到结束日期格子 {end}")
@@ -1221,6 +1256,35 @@ def _wait_new_xlsx(before, timeout):
     return None
 
 
+def _download_and_read(driver, url, tries=2):
+    """下载接口导出的文件并读出 (路径, 行数, 表头)。
+    实际出过「Bad magic number for file header」：文件刚出现就去读，内容还不完整。读不了先等几秒再读，
+    仍然不行就删掉、用同一个地址重新下载一次。返回 (路径, 行数, 表头, None) 或 (None, None, None, 原因)。"""
+    why = "没有下载下来"
+    for k in range(tries):
+        before = list_xlsx()
+        _js(driver, JS_DOWNLOAD_URL, url)
+        path = _wait_new_xlsx(before, 180)
+        if not path:
+            return None, None, None, "没有下载下来"
+        err = None
+        for _ in range(4):
+            try:
+                header = _header_rows(path)
+                return path, xlsx_data_rows(path), header, None
+            except Exception as e:          # 不完整的 xlsx：zipfile.BadZipFile 等
+                err = e
+                time.sleep(2)
+        why = f"读不了（{str(err)[:60]}）"
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        if k + 1 < tries:
+            log(f"  下载的文件{why}，重新下载一次 ...")
+    return None, None, None, why
+
+
 def api_iteration(driver, group):
     """接口模式导出一段，返回 (文件, 行数, 平台条数)；不能用接口模式时返回 None（改用页面导出）。"""
     key = _tkey(group)
@@ -1268,14 +1332,10 @@ def api_iteration(driver, group):
         log(f"  接口导出 {fmt_secs(time.time() - t_poll)} 没有完成，这一段改用页面导出")
         return None
     t_ready = time.time()
-    before = list_xlsx()
-    _js(driver, JS_DOWNLOAD_URL, url)
-    path = _wait_new_xlsx(before, 180)
+    path, rows, header, why = _download_and_read(driver, url)
     if not path:
-        log("  接口导出的文件没有下载下来，这一段改用页面导出")
+        log(f"  接口导出的文件{why}，这一段改用页面导出")
         return None
-    rows = xlsx_data_rows(path)
-    header = _header_rows(path)
     if header != tpl["header"] or rows != p["total"]:
         why = "表头与页面导出的不同" if header != tpl["header"] else f"文件 {rows} 条，平台条数 {p['total']}"
         log(f"  接口导出的文件不对（{why}），这一段改用页面导出")

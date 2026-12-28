@@ -115,14 +115,15 @@ STATE_COLOR = {"wait": "#6B7280", "start": "#2563EB", "ok": "#15803D", "empty": 
 
 # 配色
 C = {
-    # 系统原生外观：底色在 _init_style 里按主题取；这里只有文字和少量提示色（与 tidyppt-station 一致）
-    "page": "#F0F0F0", "card": "#F0F0F0", "head": "#F0F0F0", "field": "#FFFFFF",
-    "border": "#C8C8C8", "line": "#ABADB3",
-    "text": "#000000", "label": "#000000", "muted": "#666666", "faint": "#A0A0A0",
-    "accent": "#005FB8", "accent_hover": "#004A93", "accent_soft": "#E5F1FB", "accent_text": "#005FB8",
+    # 浅灰窗口 + 白色内容区 + 绿色强调（与 v1.8 界面设计稿一致）
+    "window": "#E2E5E8", "page": "#FFFFFF", "card": "#FFFFFF", "head": "#F6F7F8", "field": "#FFFFFF",
+    "border": "#DDE1E5", "line": "#C9CED3",
+    "text": "#1F2328", "label": "#4B5560", "muted": "#5B6570", "faint": "#A7ADB3",
+    "accent": "#0F7A3C", "accent_hover": "#0A6431", "accent_soft": "#EAF5EE", "accent_text": "#0F7A3C",
+    "strip": "#F4F8F5", "strip_border": "#D3E6D9", "dark": "#1F2328", "dark_hover": "#3A4048",
     "danger": "#C42B1C", "danger_soft": "#FDECEC",
-    "stripe": "#F7F7F7", "select": "#CCE8FF",
-    "log_bg": "#FFFFFF", "log_fg": "#1F1F1F", "log_time": "#888888",
+    "stripe": "#F8FAF9", "select": "#D9EFE1",
+    "log_bg": "#FAFBFB", "log_fg": "#1F2328", "log_time": "#8A939C",
 }
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -263,12 +264,21 @@ def set_icon(root):
 
 
 class TabBar(ttk.Notebook):
-    """系统原生的标签页（与 tidyppt-station 一致）。保留 index_current()，界面代码不用改。"""
+    """功能页签。保留 index_current()。高度跟着当前页签走（默认按最高的那页，矮的页签下面会空出一大块）。"""
 
     def __init__(self, parent, fonts=None, on_change=None):
         super().__init__(parent)
+        self.bind("<<NotebookTabChanged>>", lambda e: self.after_idle(self.fit_height), add="+")
         if on_change:
-            self.bind("<<NotebookTabChanged>>", lambda e: on_change(self.index_current()))
+            self.bind("<<NotebookTabChanged>>", lambda e: on_change(self.index_current()), add="+")
+
+    def fit_height(self):
+        try:
+            cur = self.nametowidget(self.select())
+            self.update_idletasks()
+            self.configure(height=max(cur.winfo_reqheight(), 1))
+        except (tk.TclError, KeyError):
+            pass
 
     def index_current(self):
         try:
@@ -321,6 +331,7 @@ class App:
         self._build_ui()
         self._prefill_credentials()
         self._init_collapse()
+        self._show_next_run()
         self._fit_window()
         self._bind_zoom()
         self._show_window()
@@ -462,14 +473,10 @@ class App:
 
     # ================================================================ 样式 / 布局
     def _init_style(self):
-        """系统原生外观（与 tidyppt-station 一致）：Windows 用系统主题，其他系统用 clam；
-        只加几个文字样式，不自定义配色。"""
+        """字体、缩放和配色。配色在 _apply_palette：浅灰窗口、白色内容区、绿色强调。"""
         style = ttk.Style()
-        names = style.theme_names()
-        if sys.platform.startswith("win") and "vista" in names:
-            style.theme_use("vista")
-        elif not sys.platform.startswith("win") and "clam" in names:
-            style.theme_use("clam")
+        if "clam" in style.theme_names():
+            style.theme_use("clam")             # 能改颜色的主题（界面配色见 _apply_palette）
         if sys.platform.startswith("win"):
             family = "Microsoft YaHei UI"
         else:
@@ -499,39 +506,108 @@ class App:
         self.F = F
         self._scale_text_fonts()
 
-        # 普通 tk 控件（文本框、外框）跟着系统主题的底色
-        bg = style.lookup("TFrame", "background") or "#F0F0F0"
-        C.update(page=bg, card=bg, head=bg, stripe="#F7F7F7")
-        self.root.configure(bg=bg)
-        self.root.option_add("*TCombobox*Listbox.font", F(9))
+        self._apply_palette(style)
 
-        style.configure(".", font=F(9))
+    def _apply_palette(self, style):
+        """配色：浅灰窗口、白色内容区、绿色强调（clam 主题才能改颜色，Windows 的 vista 主题改不了）。"""
+        F = self.F
+        W, P, B, L, T, M, A = C["window"], C["page"], C["border"], C["line"], C["text"], C["muted"], C["accent"]
+        self.root.configure(bg=W)
+        self.root.option_add("*TCombobox*Listbox.font", F(9))
+        self.root.option_add("*TCombobox*Listbox.selectBackground", C["select"])
+        self.root.option_add("*TCombobox*Listbox.selectForeground", T)
+        style.configure(".", font=F(9), background=P, foreground=T, bordercolor=L, lightcolor=P, darkcolor=P,
+                        troughcolor="#E3E6E9", focuscolor=A, selectbackground=C["select"], selectforeground=T,
+                        fieldbackground=P, insertcolor=T, arrowcolor=M)
         for w in ("TLabel", "TButton", "TCheckbutton", "TRadiobutton", "TEntry", "TCombobox", "TSpinbox",
                   "TLabelframe.Label", "TNotebook.Tab"):
             style.configure(w, font=F(9))
-        # 标签之间留出空隙：系统主题默认几乎没有内边距，六个功能挤在一起分不清
-        style.configure("TNotebook.Tab", padding=(16, 5))
-        style.configure("Main.TNotebook.Tab", padding=(22, 6), font=F(10, "bold"))
-        # 原来的样式名都保留（界面代码在用），只是不再改颜色
-        style.configure("Hint.TLabel", foreground=C["muted"])
+        style.configure("TFrame", background=P)
+        style.configure("Window.TFrame", background=W)
+        style.configure("TLabel", background=P, foreground=T)
+        # 按钮：白底细边框；主按钮绿色；「开始下载」深色
+        style.configure("TButton", background=P, bordercolor=L, lightcolor=P, darkcolor=P, padding=(10, 4),
+                        relief="solid")
+        style.map("TButton", background=[("disabled", "#F3F4F5"), ("pressed", "#E9ECEE"), ("active", "#F3F5F6")],
+                  foreground=[("disabled", C["faint"])], bordercolor=[("focus", A)])
+        for name, bg, hover in (("Accent.TButton", A, C["accent_hover"]), ("Big.Accent.TButton", C["dark"], C["dark_hover"])):
+            style.configure(name, background=bg, foreground="#FFFFFF", bordercolor=bg, lightcolor=bg, darkcolor=bg,
+                            font=F(9, "bold"), padding=(14, 5) if name.startswith("Big") else (12, 4))
+            style.map(name, background=[("disabled", "#B9C2BC"), ("pressed", hover), ("active", hover)],
+                      bordercolor=[("disabled", "#B9C2BC"), ("active", hover)],
+                      lightcolor=[("active", hover)], darkcolor=[("active", hover)],
+                      foreground=[("disabled", "#FFFFFF")])
+        style.configure("Zoom.TButton", padding=(4, 0), width=-2)
+        style.configure("Chip.TButton", padding=(8, 1), width=-4, bordercolor="#D6DADE")
+        style.configure("ChipOn.TButton", padding=(8, 1), width=-4, foreground=A, background=C["accent_soft"],
+                        bordercolor=A, lightcolor=C["accent_soft"], darkcolor=C["accent_soft"], font=F(9, "bold"))
+        style.map("ChipOn.TButton", background=[("active", "#DDF0E4")])
+        for name in ("Danger.TButton", "Page.TButton"):
+            style.configure(name)
+        # 勾选框、输入框
+        for w in ("TCheckbutton", "TRadiobutton"):
+            style.configure(w, background=P, indicatorbackground=P, indicatorforeground=A,
+                            upperbordercolor=L, lowerbordercolor=L)
+            style.map(w, background=[("active", P)], indicatorbackground=[("disabled", "#F3F4F5")],
+                      foreground=[("disabled", C["faint"])])
+        for w in ("TEntry", "TCombobox", "TSpinbox"):
+            style.configure(w, fieldbackground=P, background=P, bordercolor=L, lightcolor=P, darkcolor=P,
+                            arrowcolor=M, padding=(6, 3))
+            style.map(w, bordercolor=[("focus", A)], lightcolor=[("focus", P)],
+                      fieldbackground=[("readonly", P), ("disabled", "#F3F4F5")],
+                      foreground=[("disabled", C["faint"])])
+        # 页签：最上面一层灰底，选中的白色；下载功能页签选中时绿色字
+        style.configure("Main.TNotebook", background=W, bordercolor=W, lightcolor=W, darkcolor=W, tabmargins=(8, 6, 8, 0))
+        style.configure("Main.TNotebook.Tab", padding=(22, 7), font=F(10, "bold"), background=W, foreground=C["label"],
+                        bordercolor=W, lightcolor=W)
+        style.map("Main.TNotebook.Tab", background=[("selected", P)], foreground=[("selected", T)],
+                  font=[("selected", F(10, "bold"))],
+                  bordercolor=[("selected", P)], lightcolor=[("selected", P)], expand=[("selected", (0, 0, 0, 0))])
+        style.configure("TNotebook", background=C["head"], bordercolor=B, lightcolor=P, darkcolor=B, tabmargins=(4, 4, 4, 0))
+        style.configure("TNotebook.Tab", padding=(16, 6), background=C["head"], foreground=C["label"],
+                        bordercolor=B, lightcolor=C["head"])
+        style.map("TNotebook.Tab", background=[("selected", P)], foreground=[("selected", A)],
+                  lightcolor=[("selected", P)], font=[("selected", F(9, "bold"))])
+        style.configure("TLabelframe", background=P, bordercolor=B, lightcolor=P, darkcolor=P, relief="solid")
+        style.configure("TLabelframe.Label", background=P, foreground=T)
+        style.configure("TPanedwindow", background=P)
+        style.configure("Sash", sashthickness=self.px(8), gripcount=0, background=P, lightcolor=P, bordercolor=P)
+        style.configure("TSeparator", background=B)
+        # 表格
+        style.configure("Treeview", rowheight=self._row_h(), font=F(9), background=P, fieldbackground=P,
+                        foreground=T, bordercolor=B, lightcolor=P, darkcolor=P)
+        style.map("Treeview", background=[("selected", C["select"])], foreground=[("selected", T)])
+        style.configure("Treeview.Heading", font=F(9, "bold"), background=C["head"], foreground=C["label"],
+                        bordercolor=B, lightcolor=C["head"], darkcolor=B, relief="flat", padding=(6, 5))
+        style.map("Treeview.Heading", background=[("active", "#EEF0F2")])
+        style.configure("TScrollbar", background="#E3E6E9", troughcolor=C["head"], bordercolor=C["head"],
+                        lightcolor="#E3E6E9", darkcolor="#E3E6E9", arrowcolor=M, gripcount=0)
+        style.map("TScrollbar", background=[("active", "#D3D8DC")])
+        style.configure("Accent.Horizontal.TProgressbar", background=A, troughcolor="#E3E6E9", bordercolor="#E3E6E9",
+                        lightcolor=A, darkcolor=A, thickness=self.px(8))
+        style.configure("Log.Vertical.TScrollbar")
+        # 文字样式
+        style.configure("Hint.TLabel", foreground=M)
         style.configure("Page.TLabel")
-        style.configure("CardTitle.TLabel", font=F(9, "bold"))
-        style.configure("Stat.TLabel", foreground=C["muted"])
+        style.configure("CardTitle.TLabel", font=F(10, "bold"))
+        style.configure("Section.TLabel", font=F(10, "bold"))
+        style.configure("Stat.TLabel", foreground=M)
         style.configure("StatStrong.TLabel", foreground=C["accent_text"], font=F(9, "bold"))
         style.configure("Title.TLabel", font=F(10, "bold"))
         style.configure("PageTitle.TLabel", font=F(10, "bold"))
         style.configure("PageHint.TLabel", foreground=C["accent_text"])
-        style.configure("Accent.TButton", font=F(9, "bold"))
-        style.configure("Big.Accent.TButton", font=F(9, "bold"), padding=(14, 4))
-        for name in ("Danger.TButton", "Page.TButton"):
-            style.configure(name)
-        style.configure("Zoom.TButton", padding=(2, 0), width=-2)
-        style.configure("Chip.TButton", padding=(4, 0), width=-4)
-        style.configure("ChipOn.TButton", padding=(4, 0), width=-4, foreground=C["accent_text"], font=F(9, "bold"))
-        style.configure("Treeview", rowheight=self._row_h(), font=F(9))
-        style.configure("Treeview.Heading", font=F(9))
-        style.configure("Accent.Horizontal.TProgressbar")
-        style.configure("Log.Vertical.TScrollbar")
+        style.configure("Link.TLabel", foreground=A, font=F(9, "bold"))
+        style.configure("LogLine.TLabel", foreground=C["label"], font=F(9, "mono"), background=C["log_bg"])
+        style.configure("LogBar.TFrame", background=C["log_bg"])
+        style.configure("LogBar.TLabel", background=C["log_bg"], font=F(9, "bold"))
+        style.configure("LogBarHint.TLabel", background=C["log_bg"], foreground=M)
+        # 顶部摘要条（浅绿）
+        style.configure("Strip.TFrame", background=C["strip"])
+        style.configure("Strip.TLabel", background=C["strip"], foreground=T)
+        style.configure("StripMuted.TLabel", background=C["strip"], foreground=M)
+        style.configure("StripOk.TLabel", background=C["strip"], foreground=A)
+        style.configure("StripSep.TLabel", background=C["strip"], foreground="#C3C9CF")
+        style.configure("StripLink.TLabel", background=C["strip"], foreground=A, font=F(9, "bold"))
 
     def _card(self, parent, title, subtitle=None, collapse_key=None, summary_var=None):
         """分组框（ttk.LabelFrame，系统原生外观）：标题行在边框上，内容在框里。返回 (外框, 标题行, 内容区)。
@@ -578,22 +654,26 @@ class App:
         return outer, head, body
 
     def _init_collapse(self):
-        """账号已填好时「账号与设置」默认折叠，给任务列表和日志腾出空间。"""
-        saved = self.settings.get("collapsed") or {}
-        have_cred = bool(self.user_var.get().strip() and self.pwd_var.get().strip())
-        self._card_apply["settings"](saved.get("settings", have_cred))
-        self._card_apply["add"](saved.get("add", False))
-        for v in (self.user_var, self.dir_var, self.headless_var, self.keep_login_var, self.folder_mode_var, self.api_var):
+        """下载页摘要条跟着设置变化。（以前的「账号与设置」「添加下载任务」折叠框已去掉。）"""
+        for v in (self.user_var, self.dir_var, self.headless_var, self.keep_login_var, self.folder_mode_var,
+                  self.api_var, self.r_recent):
             v.trace_add("write", lambda *a: self._update_settings_summary())
         self._update_settings_summary()
 
     def _update_settings_summary(self):
-        flags = [n for n, v in (("后台运行", self.headless_var), ("记住登录", self.keep_login_var),
-                                ("接口加速", self.api_var)) if v.get()]
-        flags.append(FOLDER_MODES[self._folder_mode()][0])
-        self.settings_summary.set(f"账号 {self.user_var.get().strip() or '（未填）'}  ·  保存到 "
-                                  f"{self.dir_var.get().strip() or default_root()}"
-                                  + ("  ·  " + "、".join(flags) if flags else "") + "　（点击展开）")
+        sv = self.strip_vars
+        sv["user"].set(self.user_var.get().strip() or "（未填，点「更改设置」）")
+        sv["dir"].set(self.dir_var.get().strip() or default_root())
+        flags = [("✓ " if v.get() else "✗ ") + n for n, v in (("记住登录", self.keep_login_var),
+                                                             ("接口加速", self.api_var))]
+        if self.headless_var.get():
+            flags.append("✓ 后台运行")
+        sv["flags"].set("　".join(flags))
+        try:
+            n = int(self.r_recent.get())
+        except (ValueError, tk.TclError):
+            n = 1
+        sv["skip"].set(f"已下载的整月跳过（最近 {n} 个月重下）" if n else "已下载的整月都跳过")
 
     # ---------------------------------------------------------------- 缩放
     def _row_h(self):
@@ -632,6 +712,7 @@ class App:
         if self.proc:
             self.proc.set_zoom(z)
         self._update_zoom_label()
+        self.root.after(60, self.nb.fit_height)
         self.root.after(80, self._restore_sash)
 
     TEXT_FONT_PT = 9     # 输入框 / 下拉框 / 数字框（TkTextFont）在 100% 时的字号
@@ -650,45 +731,42 @@ class App:
 
     def _build_corner(self, parent):
         """标签页那一行的右侧：缩放、最适窗口、检查更新（和 tidyppt-station 一样放在标签页右上角，不另占一行）。"""
-        zm = ttk.Frame(parent)
+        zm = ttk.Frame(parent, style="Window.TFrame")
         ttk.Button(zm, text="－", style="Zoom.TButton", command=lambda: self._zoom_step(-1)).pack(side="left")
         self.zoom_var = tk.StringVar()
-        zl = ttk.Label(zm, textvariable=self.zoom_var, width=5, anchor="center", cursor="hand2")
+        zl = ttk.Label(zm, textvariable=self.zoom_var, width=5, anchor="center", cursor="hand2",
+                       background=C["window"])
         zl.pack(side="left")
         zl.bind("<Button-1>", lambda e: self._set_zoom(1.0))
         ttk.Button(zm, text="＋", style="Zoom.TButton", command=lambda: self._zoom_step(1)).pack(side="left")
         ttk.Button(zm, text="最适窗口", command=self._best_fit).pack(side="left", padx=(8, 0))
-        import yz_update
-        if yz_update.app_root():                   # 安装版 / 文件夹版才能小更新；源码运行用 git pull
-            self.update_btn = ttk.Button(zm, text="检查更新", command=self._check_update)
-            self.update_btn.pack(side="left", padx=(8, 0))
         return zm
 
     def _build_ui(self):
         self.root.rowconfigure(0, weight=1)
         self.root.columnconfigure(0, weight=1)
-        # 最上面两页：数据下载 / 数据处理（和 tidyppt-station 一样，缩放、检查更新放在这一行右边）
+        # 最上面三页：数据下载 / 数据处理 / 设置（缩放、最适窗口放在这一行右边）
         self.main_nb = ttk.Notebook(self.root, style="Main.TNotebook")
-        self.main_nb.grid(row=0, column=0, sticky="nsew", padx=8, pady=(6, 8))
-        outer = ttk.Frame(self.main_nb, style="Page.TFrame", padding=(8, 8, 8, 6))
+        self.main_nb.grid(row=0, column=0, sticky="nsew")
+        outer = ttk.Frame(self.main_nb, padding=(14, 12, 14, 10))
         self.main_nb.add(outer, text="数据下载")
         self.proc_frame = ttk.Frame(self.main_nb, padding=(8, 8, 8, 6))
         self.main_nb.add(self.proc_frame, text="数据处理")
+        self.settings_frame = ttk.Frame(self.main_nb, padding=(18, 16, 18, 12))
+        self.main_nb.add(self.settings_frame, text="设置")
         self.proc = None
-        self._build_corner(self.root).place(in_=self.main_nb, relx=1.0, y=0, x=-2, anchor="ne")
+        self._build_corner(self.root).place(in_=self.main_nb, relx=1.0, y=self.px(6), x=-self.px(12), anchor="ne")
         self.main_nb.bind("<<NotebookTabChanged>>", self._on_main_tab)
+
+        self._build_settings_page(self.settings_frame)     # 先建设置页：下载页的摘要条要用到里面的变量
+
         outer.columnconfigure(0, weight=1)
-        outer.rowconfigure(2, weight=1)
+        outer.rowconfigure(3, weight=1)
+        self._build_summary_strip(outer)
 
-        self._build_settings(outer)
-
-        self.add_summary = tk.StringVar(value="已折叠，点这里展开继续添加任务")
-        card, head, body = self._card(outer, "添加下载任务", "选好条件后点「＋ 添加到任务列表」，可以混合添加各种任务",
-                                      collapse_key="add", summary_var=self.add_summary)
-        card.grid(row=1, column=0, sticky="ew", pady=(0, 8))
-        body.columnconfigure(0, weight=1)
-        self.nb = TabBar(body)
-        self.nb.grid(row=0, column=0, sticky="ew", pady=(4, 0))
+        # 下载功能页签：只放这类任务自己的条件
+        self.nb = TabBar(outer)
+        self.nb.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         self._tab_report(self.nb)
         self._tab_transfer(self.nb)
         self._tab_sow(self.nb)
@@ -700,11 +778,16 @@ class App:
         except Exception:
             pass
 
+        self.root.after_idle(self.nb.fit_height)
+        self._build_task_head(outer)
         self.paned = ttk.PanedWindow(outer, orient="vertical")
-        self.paned.grid(row=2, column=0, sticky="nsew")
+        self.paned.grid(row=3, column=0, sticky="nsew")
         self._build_task_list(self.paned)
-        self._build_log(self.paned)
+        self._build_log(outer)
         self._build_bottom_bar(outer)
+
+    def _show_settings(self, _e=None):
+        self.main_nb.select(self.settings_frame)
 
     def _on_tk_error(self, exc, val, tb):
         import traceback
@@ -774,94 +857,175 @@ class App:
                 wait.destroy()
         self.root.after(30, build)
 
-    def _build_settings(self, outer):
-        self.settings_summary = tk.StringVar()
-        card, head, f = self._card(outer, "账号与设置", "所有功能共用；可以保存多个账号，密码加密保存在本机",
-                                   collapse_key="settings", summary_var=self.settings_summary)
-        card.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        f.columnconfigure(1, weight=1)
-        f.columnconfigure(3, weight=1)
+    def _settings_card(self, parent, title, row, column, columnspan=1):
+        card = ttk.LabelFrame(parent, padding=(14, 6, 14, 12))
+        card.configure(labelwidget=ttk.Label(parent, text=" " + title + " ", style="Section.TLabel"))
+        card.grid(row=row, column=column, columnspan=columnspan, sticky="nsew",
+                  padx=(0 if column == 0 else 8, 0 if column + columnspan >= 2 else 8), pady=(0, 14))
+        return card
+
+    def _build_settings_page(self, page):
+        """「设置」页：账号、运行方式、保存位置、定时下载、软件。不常改的都放这里，下载页只留一行摘要。"""
+        page.columnconfigure(0, weight=1, uniform="col")
+        page.columnconfigure(1, weight=1, uniform="col")
         self.user_var = tk.StringVar()
         self.pwd_var = tk.StringVar()
         self.dir_var = tk.StringVar(value=self.settings.get("download_dir") or default_root())
         self.headless_var = tk.BooleanVar(value=bool(self.settings.get("headless", False)))
         self.keep_login_var = tk.BooleanVar(value=bool(self.settings.get("keep_login", True)))
         self.api_var = tk.BooleanVar(value=bool(self.settings.get("api_mode", True)))
+        self.r_recent = tk.StringVar(value=str(self.settings.get("report_refresh_months", 1)))
         mode = self.settings.get("folder_mode")
         if mode not in FOLDER_MODES:                       # 旧版设置只有「按年 / 月分文件夹」开关
             mode = "full" if self.settings.get("date_folders", True) else "kind"
         self.folder_mode_var = tk.StringVar(value=FOLDER_MODES[mode][0])
 
+        # ---- 账号
+        f = self._settings_card(page, "账号", 0, 0)
+        f.columnconfigure(1, weight=1)
         self.accounts = [a for a in (self.settings.get("accounts") or [])
                          if isinstance(a, dict) and str(a.get("user") or "").strip()]
-        ttk.Label(f, text="账号").grid(row=0, column=0, sticky="w", padx=(0, 10), pady=4)
+        ttk.Label(f, text="账号", foreground=C["label"]).grid(row=0, column=0, sticky="w", padx=(0, 10), pady=4)
         self.user_cb = ttk.Combobox(f, textvariable=self.user_var, height=15, postcommand=self._fill_accounts)
         self.user_cb.grid(row=0, column=1, sticky="ew", pady=4)
         self.user_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_account(self.user_var.get()))
         self.user_cb.bind("<FocusOut>", lambda e: self._pick_account(self.user_var.get(), only_if_empty=True))
-        ttk.Label(f, text="密码").grid(row=0, column=2, sticky="w", padx=(20, 10), pady=4)
+        ttk.Label(f, text="密码", foreground=C["label"]).grid(row=1, column=0, sticky="w", padx=(0, 10), pady=4)
         self.pwd_entry = ttk.Entry(f, textvariable=self.pwd_var, show="•")
-        self.pwd_entry.grid(row=0, column=3, sticky="ew", pady=4)
+        self.pwd_entry.grid(row=1, column=1, sticky="ew", pady=4)
         acc = ttk.Frame(f)
-        acc.grid(row=0, column=4, sticky="e", padx=(8, 0), pady=4)
-        self.pwd_btn = ttk.Button(acc, text="显示", width=6, command=self._toggle_pwd)
+        acc.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.pwd_btn = ttk.Button(acc, text="显示密码", command=self._toggle_pwd)
         self.pwd_btn.pack(side="left")
         b_save = ttk.Button(acc, text="保存账号", command=self._save_account)
-        b_save.pack(side="left", padx=(6, 0))
+        b_save.pack(side="left", padx=(8, 0))
         b_del = ttk.Button(acc, text="删除账号", command=self._delete_account)
-        b_del.pack(side="left", padx=(6, 0))
+        b_del.pack(side="left", padx=(8, 0))
+        ttk.Label(f, text="可以保存多个账号，密码加密保存在本机。定时下载用哪个账号在「定时下载」里选。",
+                  style="Hint.TLabel").grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.lock_widgets += [self.user_cb, self.pwd_entry, b_save, b_del]
 
-        ttk.Label(f, text="保存到").grid(row=1, column=0, sticky="w", padx=(0, 10), pady=4)
-        row = ttk.Frame(f)
-        row.grid(row=1, column=1, columnspan=4, sticky="ew", pady=4)
-        row.columnconfigure(0, weight=1)
-        # 可直接输入，也可从下拉里选常用目录
-        e_dir = ttk.Combobox(row, textvariable=self.dir_var, height=15, postcommand=self._fill_dir_box)
-        e_dir.grid(row=0, column=0, sticky="ew")
+        # ---- 运行方式
+        f = self._settings_card(page, "运行方式", 0, 1)
+        c_hl = ttk.Checkbutton(f, text="后台运行（不显示浏览器）", variable=self.headless_var)
+        c_hl.grid(row=0, column=0, sticky="w", pady=2)
+        r = ttk.Frame(f)
+        r.grid(row=1, column=0, sticky="w", pady=2)
+        c_kl = ttk.Checkbutton(r, text="记住登录状态", variable=self.keep_login_var)
+        c_kl.pack(side="left")
+        ttk.Label(r, text="下次打开不用重新登录", style="Hint.TLabel").pack(side="left", padx=(12, 0))
+        r = ttk.Frame(f)
+        r.grid(row=2, column=0, sticky="w", pady=2)
+        # 接口加速：猪只转移、母猪综合查询第一份在页面上导出并核对，其余直接调用平台的导出接口
+        c_api = ttk.Checkbutton(r, text="接口加速", variable=self.api_var)
+        c_api.pack(side="left")
+        ttk.Label(r, text="母猪综合查询、猪只转移直接调用导出接口，快几倍", style="Hint.TLabel").pack(side="left", padx=(12, 0))
+        f.columnconfigure(0, weight=1)
+        ttk.Separator(f).grid(row=3, column=0, sticky="ew", pady=8)
+        r = ttk.Frame(f)
+        r.grid(row=4, column=0, sticky="w")
+        ttk.Label(r, text="已下载过的整月自动跳过，但最近").pack(side="left")
+        sp_r = ttk.Spinbox(r, from_=0, to=12, width=3, textvariable=self.r_recent, justify="center",
+                           command=self._save_settings)
+        sp_r.pack(side="left", padx=4)
+        sp_r.bind("<FocusOut>", lambda e: self._save_settings())
+        ttk.Label(r, text="个月仍重新下载（平台可能补录）").pack(side="left")
+        ttk.Label(f, text="各下载页共用；某一次想全部重下，在该页勾「这次强制重新下载」。",
+                  style="Hint.TLabel").grid(row=5, column=0, sticky="w", pady=(6, 0))
+        self.lock_widgets += [c_hl, c_kl, c_api, sp_r]
+
+        # ---- 保存位置
+        f = self._settings_card(page, "保存位置", 1, 0, 2)
+        f.columnconfigure(1, weight=1)
+        ttk.Label(f, text="保存到", foreground=C["label"]).grid(row=0, column=0, sticky="w", padx=(0, 10), pady=4)
+        e_dir = ttk.Combobox(f, textvariable=self.dir_var, height=15, postcommand=self._fill_dir_box)
+        e_dir.grid(row=0, column=1, sticky="ew", pady=4)
         e_dir.bind("<FocusOut>", self._save_dir_now)
         e_dir.bind("<Return>", self._save_dir_now)
         e_dir.bind("<<ComboboxSelected>>", lambda e: self._use_dir(self.dir_var.get()))
         self.dir_box = e_dir
-        b_dir = ttk.Button(row, text="选择文件夹…", command=self._browse_dir)
-        b_dir.grid(row=0, column=1, padx=(8, 0))
-        self.fav_btn = ttk.Button(row, text="☆ 加入常用", width=10, command=self._toggle_fav)
-        self.fav_btn.grid(row=0, column=2, padx=(8, 0))
-        b_fav = ttk.Button(row, text="管理常用…", command=self._edit_favs)
-        b_fav.grid(row=0, column=3, padx=(8, 0))
-        ttk.Button(row, text="打开", command=self._open_dir).grid(row=0, column=4, padx=(8, 0))
-        b_def = b_fav
+        bb = ttk.Frame(f)
+        bb.grid(row=0, column=2, sticky="e", padx=(8, 0), pady=4)
+        b_dir = ttk.Button(bb, text="选择文件夹…", command=self._browse_dir)
+        b_dir.pack(side="left")
+        ttk.Button(bb, text="打开", command=self._open_dir).pack(side="left", padx=(8, 0))
 
-        ttk.Label(f, text="常用目录").grid(row=3, column=0, sticky="nw", padx=(0, 10), pady=(10, 0))
+        ttk.Label(f, text="常用目录", foreground=C["label"]).grid(row=1, column=0, sticky="nw", padx=(0, 10), pady=(8, 0))
         self.fav_row = ttk.Frame(f)
-        self.fav_row.grid(row=3, column=1, columnspan=4, sticky="ew", pady=(6, 0))
+        self.fav_row.grid(row=1, column=1, sticky="ew", pady=(6, 0))
         self.fav_chips = []
         self._fav_w = 0
         self.fav_row.bind("<Configure>", lambda e: (e.width != self._fav_w) and (
             setattr(self, "_fav_w", e.width) or self.root.after_idle(self._flow_fav_chips)))
+        bb = ttk.Frame(f)
+        bb.grid(row=1, column=2, sticky="ne", padx=(8, 0), pady=(6, 0))
+        self.fav_btn = ttk.Button(bb, text="☆ 加入常用", width=10, command=self._toggle_fav)
+        self.fav_btn.pack(side="left")
+        b_fav = ttk.Button(bb, text="管理常用…", command=self._edit_favs)
+        b_fav.pack(side="left", padx=(8, 0))
         self.dir_var.trace_add("write", lambda *a: self._update_fav_btn())
         self._build_fav_chips()
 
-        opts = ttk.Frame(f)
-        opts.grid(row=2, column=1, columnspan=4, sticky="w", pady=(4, 0))
-        c_hl = ttk.Checkbutton(opts, text="后台运行（不显示浏览器）", variable=self.headless_var)
-        c_hl.pack(side="left")
-        c_kl = ttk.Checkbutton(opts, text="记住登录状态", variable=self.keep_login_var)
-        c_kl.pack(side="left", padx=(22, 0))
-        # 接口加速：猪只转移、母猪综合查询第一份在页面上导出并核对，其余直接调用平台的导出接口
-        c_api = ttk.Checkbutton(opts, text="接口加速", variable=self.api_var)
-        c_api.pack(side="left", padx=(22, 0))
-        ttk.Label(opts, text="保存方式").pack(side="left", padx=(22, 6))
-        c_dd = ttk.Combobox(opts, textvariable=self.folder_mode_var, state="readonly", width=20,
+        ttk.Label(f, text="保存方式", foreground=C["label"]).grid(row=2, column=0, sticky="w", padx=(0, 10), pady=(10, 0))
+        r = ttk.Frame(f)
+        r.grid(row=2, column=1, columnspan=2, sticky="w", pady=(10, 0))
+        c_dd = ttk.Combobox(r, textvariable=self.folder_mode_var, state="readonly", width=22,
                             values=[v[0] for v in FOLDER_MODES.values()])
         c_dd.pack(side="left")
         c_dd.bind("<<ComboboxSelected>>", lambda e: (c_dd.selection_clear(), self._save_settings()))
-        self.folder_hint = ttk.Label(opts, text="", style="Hint.TLabel")
-        self.folder_hint.pack(side="left", padx=(8, 0))
+        self.folder_hint = ttk.Label(r, text="", style="Hint.TLabel")
+        self.folder_hint.pack(side="left", padx=(10, 0))
         self.folder_mode_var.trace_add("write", lambda *a: self.folder_hint.configure(
             text=FOLDER_MODES[self._folder_mode()][1]))
         self.folder_hint.configure(text=FOLDER_MODES[self._folder_mode()][1])
-        self.lock_widgets += [e_dir, b_dir, b_def, c_hl, c_kl, c_api, c_dd]
+        self.lock_widgets += [e_dir, b_dir, b_fav, c_dd]
+
+        # ---- 定时下载
+        f = self._settings_card(page, "定时下载", 2, 0)
+        self.sched_desc = tk.StringVar()
+        ttk.Label(f, textvariable=self.sched_desc, wraplength=self.px(480), justify="left").pack(anchor="w")
+        b_sch2 = ttk.Button(f, text="修改定时下载…", command=self._edit_schedule)
+        b_sch2.pack(anchor="w", pady=(8, 0))
+        self.lock_widgets.append(b_sch2)
+
+        # ---- 软件
+        f = self._settings_card(page, "软件", 2, 1)
+        from yz_version import __version__ as ver
+        ttk.Label(f, text=f"版本 v{ver}　·　设置、账号和记录保存在本机数据文件夹（卸载重装不丢）",
+                  wraplength=self.px(480), justify="left").pack(anchor="w")
+        r = ttk.Frame(f)
+        r.pack(anchor="w", pady=(8, 0))
+        import yz_update
+        if yz_update.app_root():                   # 安装版 / 文件夹版才能小更新；源码运行用 git pull
+            self.update_btn = ttk.Button(r, text="检查更新", command=self._check_update)
+            self.update_btn.pack(side="left", padx=(0, 8))
+        ttk.Button(r, text="打开数据文件夹", command=lambda: _open_path(DATA_DIR)).pack(side="left")
+
+    def _build_summary_strip(self, outer):
+        """下载页顶部一行：当前账号、保存位置、运行方式；点「更改设置 ›」到设置页。"""
+        bar = tk.Frame(outer, bg=C["strip"], highlightthickness=1, highlightbackground=C["strip_border"])
+        bar.grid(row=0, column=0, sticky="ew")
+        inner = ttk.Frame(bar, style="Strip.TFrame", padding=(10, 6))
+        inner.pack(fill="x")
+        self.strip_vars = {k: tk.StringVar() for k in ("user", "dir", "flags", "skip")}
+
+        def sep():
+            ttk.Label(inner, text="|", style="StripSep.TLabel").pack(side="left", padx=8)
+        ttk.Label(inner, text="账号", style="StripMuted.TLabel").pack(side="left")
+        ttk.Label(inner, textvariable=self.strip_vars["user"], style="Strip.TLabel",
+                  font=self.F(9, "bold")).pack(side="left", padx=(6, 0))
+        sep()
+        ttk.Label(inner, text="保存到", style="StripMuted.TLabel").pack(side="left")
+        ttk.Label(inner, textvariable=self.strip_vars["dir"], style="Strip.TLabel").pack(side="left", padx=(6, 0))
+        sep()
+        ttk.Label(inner, textvariable=self.strip_vars["flags"], style="StripOk.TLabel").pack(side="left")
+        sep()
+        ttk.Label(inner, textvariable=self.strip_vars["skip"], style="StripMuted.TLabel").pack(side="left")
+        link = ttk.Label(inner, text="更改设置 ›", style="StripLink.TLabel", cursor="hand2")
+        link.pack(side="right")
+        link.bind("<Button-1>", self._show_settings)
+        for w in (bar, inner):
+            w.bind("<Double-1>", self._show_settings)
 
     # ---------------------------------------------------------------- 母猪综合查询
     def _tab_report(self, nb):
@@ -933,27 +1097,17 @@ class App:
         self.fy_btn.pack(side="left", padx=2)
         self._update_quarter_buttons()
 
-        ttk.Label(f, text="已下载").grid(row=4, column=0, **lp)
+        ttk.Separator(f).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         row = ttk.Frame(f)
-        row.grid(row=4, column=1, sticky="w")
-        ttk.Label(row, text="已下载过的整月自动跳过，但最近").pack(side="left")
-        self.r_recent = tk.StringVar(value=str(self.settings.get("report_refresh_months", 1)))
-        sp_r = ttk.Spinbox(row, from_=0, to=12, width=3, textvariable=self.r_recent, justify="center")
-        sp_r.pack(side="left", padx=4)
-        ttk.Label(row, text="个月仍重新下载（平台可能补录）").pack(side="left")
-        self.r_force = tk.BooleanVar(value=False)
-        c_f = ttk.Checkbutton(row, text="强制重新下载（不跳过）", variable=self.r_force)
-        c_f.pack(side="left", padx=(20, 0))
-        self.lock_widgets += [sp_r, c_f]
-
-        row = ttk.Frame(f)
-        row.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        ttk.Label(row, text="含整月的范围（季度、去年、本年至今…）自动按月拆成多个任务；不足一个月的放在配种 / 分娩 / 断奶文件夹下；仍超 5 万条再分段",
-                  style="Hint.TLabel").pack(side="left")
+        row.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        ttk.Label(row, text="含整月的范围自动按月拆开，仍超 5 万条再分段", style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_report)
         b.pack(side="right")
+        self.r_force = tk.BooleanVar(value=False)
+        c_f = ttk.Checkbutton(row, text="这次强制重新下载", variable=self.r_force)
+        c_f.pack(side="right", padx=(0, 16))
         self._after_check(row, "report")
-        self.lock_widgets.append(b)
+        self.lock_widgets += [b, c_f]
 
     def _set_range(self, s, e):
         self.r_start.set(s.isoformat())
@@ -1166,17 +1320,11 @@ class App:
                         variable=self.split_var).pack(side="left")
         ttk.Label(row, text="  多个场用 ; 隔开", style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_transfer)
-        row2 = ttk.Frame(f)
-        row2.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        ttk.Label(row2, text="已下完的整月自动跳过，但最近").pack(side="left")
-        sp_t = ttk.Spinbox(row2, from_=0, to=12, width=3, textvariable=self.r_recent, justify="center")
-        sp_t.pack(side="left", padx=4)
-        ttk.Label(row2, text="个月仍重新检查（与母猪综合查询共用）").pack(side="left")
-        self.t_force = tk.BooleanVar(value=False)
-        c_tf = ttk.Checkbutton(row2, text="强制重新检查（不跳过）", variable=self.t_force)
-        c_tf.pack(side="left", padx=(20, 0))
-        self.lock_widgets += [sp_t, c_tf]
         b.pack(side="right")
+        self.t_force = tk.BooleanVar(value=False)
+        c_tf = ttk.Checkbutton(row, text="这次强制重新检查", variable=self.t_force)
+        c_tf.pack(side="right", padx=(0, 16))
+        self.lock_widgets.append(c_tf)
         self._after_check(row, "transfer")
         self.lock_widgets.append(b)
         self._show_range()
@@ -1925,11 +2073,26 @@ class App:
         dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
 
     # ================================================================ 任务列表 / 日志
-    def _build_task_list(self, outer):
-        card, head, f = self._card(outer, "下载任务", "双击已完成的任务可打开文件 / 文件夹")
-        outer.add(card, weight=3)
+    def _build_task_head(self, outer):
+        """任务列表上面一行：标题、统计、删除 / 清除按钮。"""
+        tb = ttk.Frame(outer)
+        tb.grid(row=2, column=0, sticky="ew", pady=(12, 6))
+        ttk.Label(tb, text="下载任务", style="Section.TLabel").pack(side="left")
         self.stat_var = tk.StringVar(value="暂无任务")
-        ttk.Label(head, textvariable=self.stat_var, style="StatStrong.TLabel").pack(side="left", padx=(16, 0))
+        ttk.Label(tb, textvariable=self.stat_var, style="StatStrong.TLabel").pack(side="left", padx=(12, 0))
+        self.count_var = tk.StringVar(value="")
+        ttk.Label(tb, textvariable=self.count_var, style="Hint.TLabel").pack(side="left", padx=(12, 0))
+        b3 = ttk.Button(tb, text="清空列表", command=self._clear_tasks)
+        b3.pack(side="right")
+        b2 = ttk.Button(tb, text="清除已完成", command=self._clear_done)
+        b2.pack(side="right", padx=8)
+        b1 = ttk.Button(tb, text="删除选中", command=self._del_selected)
+        b1.pack(side="right")
+        self.lock_widgets += [b1, b2, b3]
+
+    def _build_task_list(self, outer):
+        f = ttk.Frame(outer)
+        outer.add(f, weight=3)
         f.rowconfigure(0, weight=1)
         f.columnconfigure(0, weight=1)
         cols = ("seq", "kind", "desc", "status", "count", "elapsed", "file")
@@ -1963,18 +2126,6 @@ class App:
         self.tree.bind("<Double-1>", self._on_tree_double)
         self.tree.bind("<Delete>", lambda e: self._del_selected())
 
-        tb = ttk.Frame(f)
-        tb.grid(row=1, column=0, sticky="ew", pady=(10, 0))
-        b1 = ttk.Button(tb, text="删除选中", command=self._del_selected)
-        b1.pack(side="left")
-        b2 = ttk.Button(tb, text="清除已完成", command=self._clear_done)
-        b2.pack(side="left", padx=8)
-        b3 = ttk.Button(tb, text="清空列表", command=self._clear_tasks)
-        b3.pack(side="left")
-        self.lock_widgets += [b1, b2, b3]
-        self.count_var = tk.StringVar(value="")
-        ttk.Label(tb, textvariable=self.count_var, style="Hint.TLabel").pack(side="right")
-
     def _fill_tree_width(self):
         """窗口比表格宽时，把最后一列拉宽填满；比表格窄时保持列宽、用左右滚动条。"""
         try:
@@ -1988,12 +2139,28 @@ class App:
             pass
 
     def _build_log(self, outer):
-        card, head, f = self._card(outer, "运行日志")
-        outer.add(card, weight=2)
-        b = ttk.Button(head, text="清空", style="Chip.TButton", command=self._clear_log)
-        b.pack(side="left", padx=(12, 0))
-        ttk.Button(head, text="打开数据文件夹", style="Chip.TButton",
-                   command=lambda: _open_path(DATA_DIR)).pack(side="left", padx=(6, 0))
+        """运行日志：平时收成一行（只显示最新一条），点开在任务列表下面显示全部，可拖动分隔条调高度。"""
+        bar = tk.Frame(outer, bg=C["log_bg"], highlightthickness=1, highlightbackground=C["border"])
+        bar.grid(row=4, column=0, sticky="ew", pady=(8, 0))
+        inner = ttk.Frame(bar, style="LogBar.TFrame", padding=(10, 5))
+        inner.pack(fill="x")
+        self.log_toggle = ttk.Label(inner, text="运行日志 ▸", style="LogBar.TLabel", cursor="hand2")
+        self.log_toggle.pack(side="left")
+        self.log_last = tk.StringVar(value="")
+        last = ttk.Label(inner, textvariable=self.log_last, style="LogLine.TLabel", cursor="hand2")
+        last.pack(side="left", padx=(12, 0), fill="x", expand=True)
+        for w in (self.log_toggle, last):
+            w.bind("<Button-1>", lambda e: self._toggle_log())
+        b = ttk.Label(inner, text="打开数据文件夹", style="LogBarHint.TLabel", cursor="hand2")
+        b.pack(side="right")
+        b.bind("<Button-1>", lambda e: _open_path(DATA_DIR))
+        ttk.Label(inner, text="|", style="LogBarHint.TLabel").pack(side="right", padx=8)
+        c = ttk.Label(inner, text="清空", style="LogBarHint.TLabel", cursor="hand2")
+        c.pack(side="right")
+        c.bind("<Button-1>", lambda e: self._clear_log())
+
+        f = ttk.Frame(self.paned, padding=(0, 6, 0, 0))
+        self.log_pane = f
         f.rowconfigure(0, weight=1)
         f.columnconfigure(0, weight=1)
         box = tk.Frame(f, bg=C["log_bg"], highlightthickness=1, highlightbackground=C["border"])
@@ -2013,6 +2180,26 @@ class App:
         self.log_text.tag_configure("ok", foreground="#107C10")
         self.log_text.tag_configure("warn", foreground="#B8650A")
         self.log_text.tag_configure("head", foreground="#005FB8")
+        self.log_open = False
+        if self.settings.get("log_open"):
+            self._toggle_log()
+
+    def _toggle_log(self, open_=None):
+        want = (not self.log_open) if open_ is None else open_
+        if want == self.log_open:
+            return
+        self.log_open = want
+        if want:
+            self.paned.add(self.log_pane, weight=2)
+            self.root.after(30, self._restore_sash)
+            self.root.after(60, lambda: self.log_text.see("end"))
+        else:
+            try:
+                self.settings["sash_ratio"] = self._sash_ratio()
+            except Exception:
+                pass
+            self.paned.forget(self.log_pane)
+        self.log_toggle.configure(text="运行日志 ▾" if want else "运行日志 ▸")
 
     def _clear_log(self):
         self.log_text.configure(state="normal")
@@ -2021,7 +2208,7 @@ class App:
 
     def _build_bottom_bar(self, outer):
         bar = ttk.Frame(outer, style="Page.TFrame")
-        bar.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        bar.grid(row=5, column=0, sticky="ew", pady=(10, 0))
         bar.columnconfigure(1, weight=1)
         prog = ttk.Frame(bar, style="Page.TFrame")
         prog.grid(row=0, column=0, sticky="w")
@@ -2099,13 +2286,10 @@ class App:
             rh = self.root.winfo_reqheight() - self.paned.winfo_reqheight() + int(self.px(240) * self.zoom)
             return rw, rh
 
-        # 1) 先回到 100%（之前因为屏幕小缩过的话）；2) 放不下就折叠「账号与设置」；3) 还放不下再逐档缩小
+        # 1) 先回到 100%（之前因为屏幕小缩过的话）；2) 还放不下再逐档缩小
         target = max(z for z in self.ZOOMS if z <= max(self.zoom, 1.0))
         self._set_zoom(target)
         rw, rh = need()
-        if (rh > max_h or rw > max_w) and not self.collapsed.get("settings"):
-            self._card_apply["settings"](True)
-            rw, rh = need()
         while (rw > max_w or rh > max_h) and self.zoom > self.ZOOMS[0]:
             self._zoom_step(-1)
             rw, rh = need()
@@ -2200,6 +2384,8 @@ class App:
 
     # ================================================================ 设置
     def _sash_ratio(self):
+        if not getattr(self, "log_open", False):
+            return self.settings.get("sash_ratio")
         try:
             total = self.paned.winfo_height()
             return round(self.paned.sashpos(0) / total, 3) if total > 0 else self.settings.get("sash_ratio")
@@ -2208,6 +2394,8 @@ class App:
 
     def _restore_sash(self):
         """任务列表 / 日志的分隔位置：恢复上次拖动的比例，没有时任务列表占 58%。"""
+        if not getattr(self, "log_open", False):
+            return
         try:
             self.root.update_idletasks()
             total = self.paned.winfo_height()
@@ -2259,7 +2447,7 @@ class App:
             "date_folders": self._folder_mode() == "full",
             "sash_ratio": self._sash_ratio(),
             "zoom": self.zoom,
-            "collapsed": dict(self.collapsed),
+            "log_open": bool(getattr(self, "log_open", False)),
             "tab": tab,
             "lists": self.lists,
             "report_fields": [k for k, v in self.rf_vars.items() if v.get()],
@@ -2923,6 +3111,9 @@ class App:
             text = f"下次定时下载  {nxt:%m-%d %H:%M}  ·  Windows 计划任务"
         else:
             text = f"下次定时下载  {nxt:%m-%d %H:%M}  ·  需保持程序开着"
+        if hasattr(self, "sched_desc"):
+            self.sched_desc.set((sp.describe(self.sched) + (f"\n{text}" if text else ""))
+                                if self.sched["mode"] != "off" and self.sched["templates"] else "没有设置定时下载")
         if text != self.sched_var.get():
             self.sched_var.set(text)
             if text:
@@ -3202,6 +3393,8 @@ class App:
             tag = ("ok",)
         if not tag and (line.startswith("====") or line.startswith("----") or line.startswith("== ")):
             tag = ("head",)
+        if hasattr(self, "log_last"):
+            self.log_last.set(full if len(full) < 150 else full[:148] + "…")
         self.log_text.configure(state="normal")
         self.log_text.insert("end", full[:10] + " ", ("time",))
         self.log_text.insert("end", line + "\n", tag)
