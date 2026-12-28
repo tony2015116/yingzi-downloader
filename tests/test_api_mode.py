@@ -189,3 +189,43 @@ def test_plan_forgets_old_templates(learned):
     assert rp.API["tpl"]
     rp.plan([G(1, 31)])                                                # 新的一次运行 = 新浏览器
     assert not rp.API["tpl"] and not rp.API["pending"]
+
+
+def test_download_and_read_retries_broken_file(monkeypatch, tmp_path):
+    """实际出过「Bad magic number for file header」：读不了就重下一次，不直接退回页面导出。"""
+    good = report_file(str(tmp_path / "good.xlsx"), 4)
+    broken = tmp_path / "broken.xlsx"
+    data = open(good, "rb").read()
+    broken.write_bytes(data[:len(data) // 2] + b"\0" * 64 + data[-200:])       # 中间不完整、结尾还在
+    files = iter([str(broken), good])
+    clicks = []
+    monkeypatch.setattr(rp, "_js", lambda d, js, url: clicks.append(url) or True)
+    monkeypatch.setattr(rp, "list_xlsx", lambda: set())
+    monkeypatch.setattr(rp, "_wait_new_xlsx", lambda before, t: next(files))
+    monkeypatch.setattr(rp.time, "sleep", lambda s: None)
+    path, rows, header, why = rp._download_and_read(None, "https://oss/x.xlsx")
+    assert path == good and rows == 4 and why is None and len(clicks) == 2
+    assert not broken.exists()
+
+
+def test_calendar_left_blocked_by_right_panel(monkeypatch):
+    """实际出过「日历面板未能翻到开始年月 2025-03」：左边面板不能晚于右边，三月是灰的。先挪右边再翻左边。"""
+    st = {"left": (2026, 11), "right": (2026, 12)}
+
+    def jump(driver, part, y, m):
+        if part == "left":
+            if y != st["left"][0]:                      # 选了年份：左边变成这一年 1 月，右边跟着变 2 月
+                st.update(left=(y, 1), right=(y, 2))
+            if (y, m) >= st["right"]:
+                return False                            # 目标月份是灰的
+            st["left"] = (y, m)
+            return True
+        if (y, m) <= st["left"]:
+            return False
+        st["right"] = (y, m)
+        return True
+    monkeypatch.setattr(rp, "_panel_jump_to", jump)
+    monkeypatch.setattr(rp, "_navigate_panel_to", lambda *a: False)
+    assert rp._goto_left(None, "left", "right", 2025, 3) and st["left"] == (2025, 3)
+    st.update(left=(2026, 11), right=(2026, 12))
+    assert rp._goto_left(None, "left", "right", 2026, 4) and st["left"] == (2026, 4)
