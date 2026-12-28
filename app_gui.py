@@ -728,7 +728,8 @@ class App:
         self.root.after(200, lambda: messagebox.showwarning(
             "表头有变化",
             "平台导出的表头和以前不同。已按同一列对齐整理，请核对：\n\n" + text
-            + "\n\n详细见 .rds 旁边的「列变化记录.csv」；确认是改名的列可在「数据处理 → 列名对照」里加一条。",
+            + "\n\n哪些文件不同见 .rds 旁边的「文件核对.csv」（有问题的排在最前面），"
+            "具体改了哪些列见「列变化记录.csv」；确认是改名的列可在「数据处理 → 列名对照」里加一条。",
             parent=self.root))
 
     def _after_check(self, row, kind, text="下载后整理成 R 文件（.rds）"):

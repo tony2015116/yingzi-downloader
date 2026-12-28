@@ -472,7 +472,7 @@ def _align_col_types(tables: list[pd.DataFrame], labels: list[str], rep: Reporte
 # 对外接口
 # ----------------------------------------------------------------------------
 def unify_tables(tables: list[pd.DataFrame], labels: list[str], ignore: list, rep: Reporter,
-                 aliases=None) -> dict:
+                 aliases=None, sources=None) -> dict:
     """合并前把各表的列名统一（写法不同、对照表认作同一列的改成同一个名字），单位不同的数值列换算；
     和参照表（最后一个，通常是最新的文件）不一样的地方都报告出来。返回给调用方的记录。"""
     from .schema import load_aliases, unify, unit_factor, describe
@@ -482,6 +482,11 @@ def unify_tables(tables: list[pd.DataFrame], labels: list[str], ignore: list, re
         return info
     u = unify([list(t.columns) for t in tables], labels, aliases, ignore=ignore)
     info["ref"] = labels[u.ref]
+    ign = set(ignore)
+    # 每个表一条：给「文件核对」清单用（哪个文件、几列、和参照表的差别）
+    info["tables"] = [{"label": labels[i], "source": (sources[i] if sources else None),
+                       "ncols": sum(1 for c in t.columns if c not in ign and c is not None),
+                       "diff": u.diffs[i], "ref": i == u.ref} for i, t in enumerate(tables)]
     for i, t in enumerate(tables):
         if u.renames[i]:
             t.rename(columns=u.renames[i], inplace=True)
@@ -500,6 +505,8 @@ def unify_tables(tables: list[pd.DataFrame], labels: list[str], ignore: list, re
             info["changes"].append((labels[i], "多出的列", c, ""))
         for c in u.diffs[i].missing:
             info["changes"].append((labels[i], "缺少的列", c, ""))
+    for i, t in enumerate(tables):              # 统一列名之后的列，和「上次的表头」比时用
+        info["tables"][i]["cols"] = {c for c in t.columns if c not in ign and c is not None}
     # 报告：差别一样的表放在一起说
     # 只是列名写法不同（括号全角半角、空格、单位写法）且已自动合并的，只提示，不报警
     groups: dict = {}
@@ -754,7 +761,7 @@ def import_xlsx(file: str | Sequence[str],
             d[path_col] = t["full"]
     labels = [f"{os.path.basename(t['path'])} › {t['sheet']}" for t in tasks]
     schema_info = unify_tables(results, labels, [c for c in (file_col, sheet_col, path_col) if c], rep,
-                               aliases=aliases)
+                               aliases=aliases, sources=[(t["path"], t["sheet"]) for t in tasks])
     _align_col_types(results, labels, rep)
     results = [d for d in results if d.shape[1] > 0]
     if not results:
