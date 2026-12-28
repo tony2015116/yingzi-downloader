@@ -157,3 +157,35 @@ def test_transfer_learn(monkeypatch, tmp_path):
         tr.api_learn(None, {"单据编号": "ZYOUT1"}, ui)
         assert tr.API["verified"] is ok
     assert tr.API["url"].replace(tr.API["tpl_id"], "88") == "https://api/saleTransfer/exportDetail/88?id=88"
+
+
+def test_stale_template_leaves_no_half_records(learned, monkeypatch, tmp_path):
+    """实际出过的问题（v1.6.1）：换了浏览器后沿用旧导出方式，查完条数、建导出任务失败，
+    后面两段只留下「有条数没编号」的记录，轮到时报 KeyError 'id'。"""
+    def cnt_only(d, key, jobs, conc=4, timeout=180):
+        if key.endswith("/getdata"):
+            return [{"json": {"data": {"totalCount": "5"}}} for _ in jobs]
+        return None                                                     # 新页面里没有建导出任务的请求
+    monkeypatch.setattr(core, "api_fetch", cnt_only)
+    assert rp.api_iteration(None, G(2, 28)) is None
+    assert not rp.API["pending"]                                       # 不留半成品
+    rp.api_learn(None, G(1, 31), report_file(str(tmp_path / "ui2.xlsx"), 3), 3101)   # 页面导出后重新记下
+
+    def ok(d, key, jobs, conc=4, timeout=180):
+        if key.endswith("/getdata"):
+            return [{"json": {"data": {"totalCount": "5"}}} for _ in jobs]
+        if key.endswith("/reportExportRecord"):
+            return [{"json": {"data": {"id": str(400 + i)}}} for i, _ in enumerate(jobs)]
+        return [{"json": {"data": {"ossUploadUrl": "https://oss/x.xlsx"}}}]
+    monkeypatch.setattr(core, "api_fetch", ok)
+    monkeypatch.setattr(rp, "_js", lambda *a, **k: True)
+    monkeypatch.setattr(rp, "list_xlsx", lambda: set())
+    monkeypatch.setattr(rp, "_wait_new_xlsx", lambda b, t: report_file(str(tmp_path / f"d{len(os.listdir(tmp_path))}.xlsx"), 5))
+    rp.API["pending"][G(3, 31)["name"]] = {"total": 5}                  # 万一还有半成品：重新提交，不报错
+    assert rp.api_iteration(None, G(3, 31))[1] == 5
+
+
+def test_plan_forgets_old_templates(learned):
+    assert rp.API["tpl"]
+    rp.plan([G(1, 31)])                                                # 新的一次运行 = 新浏览器
+    assert not rp.API["tpl"] and not rp.API["pending"]
