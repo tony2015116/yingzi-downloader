@@ -1080,8 +1080,10 @@ def _build_options(kind, binary, download_dir, user_agent=None, profile_dir=None
     options.add_experimental_option("excludeSwitches", ["enable-automation", "enable-logging"])
     args = ["--lang=zh-CN", "--no-first-run", "--no-default-browser-check",
             "--disable-notifications", "--disable-blink-features=AutomationControlled",
-            # 不弹「不安全的下载」「下载气泡」等拦截提示，避免文件卡在浏览器里不落盘
-            "--disable-features=InsecureDownloadWarnings,DownloadBubble,DownloadBubbleV2",
+            # 不弹「不安全的下载」「下载气泡」等拦截提示，避免文件卡在浏览器里不落盘。
+            # ParallelDownloading：浏览器把大文件分几段同时下载，实际出过中间一大段全是 0 的坏文件
+            # （2026-12-28 两个 4～5 MB 的导出文件，分别有 1.2 MB、3.3 MB 是 0），关掉，一段一段下
+            "--disable-features=InsecureDownloadWarnings,DownloadBubble,DownloadBubbleV2,ParallelDownloading",
             "--safebrowsing-disable-download-protection"]
     if HEADLESS:
         # 无界面模式：强制中文、固定视口（否则日历标题是英文、布局变窄导致点选失败）

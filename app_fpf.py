@@ -158,6 +158,19 @@ def _tk_vars(obj):
     return out
 
 
+def _seen_columns(schema):
+    """「上次的表头」记录里出现过的所有列名（每类数据各记一份），给「标准列名」下拉框用。"""
+    try:
+        data = schema.SchemaBaseline().data
+    except Exception:
+        return set()
+    out = set()
+    for rec in (data or {}).values():
+        if isinstance(rec, dict):
+            out |= {str(c) for c in rec.get("header") or [] if c and not str(c).startswith("Unnamed")}
+    return out
+
+
 class AliasTab:
     """「列名对照」页签：平台改了列名时，在这里把新列名对到标准列名上，不用等新版本。"""
 
@@ -174,13 +187,16 @@ class AliasTab:
         f.columnconfigure(0, weight=1)
         f.rowconfigure(2, weight=1)
         ttk.Label(f, style="Hint.TLabel", wraplength=page.ui.px(900), justify="left", text=(
+            "对所有数据都有效：母猪综合查询、猪只转移、母猪档案、遗传性状、育种值、系谱，"
+            "数据处理页和「下载后整理」都按这张表对列。"
             "合并和处理时，列名会先统一写法再比较：全角或半角括号、空格、单位（如「（kg）」「(头)」）的差别自动认作同一列。"
             "平台把列改了名字时（例如「活仔」改成「活仔数」），在这里加一条对照，处理时就按标准列名使用。"
             "自带的对照显示为灰色，不能删除；自己加的保存在本机。")).grid(row=0, column=0, sticky="w")
         bar = ttk.Frame(f)
         bar.grid(row=1, column=0, sticky="ew", pady=(10, 6))
         ttk.Label(bar, text="标准列名").pack(side="left")
-        names = sorted({src for _, src in SELECT_MAP} | set(transfer.REQUIRED) | set(schema.BUILTIN_ALIASES))
+        names = sorted({src for _, src in SELECT_MAP} | set(transfer.REQUIRED) | set(schema.BUILTIN_ALIASES)
+                       | _seen_columns(schema))          # 加上各类数据以前处理过的列名（母猪档案、遗传性状……）
         self.canon = tk.StringVar()
         ttk.Combobox(bar, textvariable=self.canon, values=names, width=28).pack(side="left", padx=(6, 14))
         ttk.Label(bar, text="平台现在的列名").pack(side="left")
