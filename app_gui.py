@@ -133,6 +133,52 @@ C = {
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+def _mix(c1, c2, a):
+    """两种颜色按 a（0～1，c2 的比例）混合。"""
+    x = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    y = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(round(p + (q - p) * a) for p, q in zip(x, y))
+
+
+def _seg_dist(px_, py_, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay
+    t = max(0.0, min(1.0, ((px_ - ax) * dx + (py_ - ay) * dy) / (dx * dx + dy * dy)))
+    return ((px_ - ax - t * dx) ** 2 + (py_ - ay - t * dy) ** 2) ** 0.5
+
+
+def draw_checkbox(img, n, checked, fill, border, tick="#FFFFFF", bg="#FFFFFF", gap=0):
+    """在 PhotoImage 上画一个 n×n 的勾选框（圆角方框；勾选时实心底 + 白色对号，边缘做了抗锯齿）。
+    用代码画，不需要图片文件；缩放界面时按新尺寸重画。"""
+    r = max(2.0, n * 0.2)                     # 圆角半径
+    bw = max(1.0, n / 14)                     # 边框粗细
+    pts = [(0.24 * n, 0.52 * n), (0.43 * n, 0.70 * n), (0.77 * n, 0.32 * n)]
+    tw = max(1.4, n * 0.13)                   # 对号粗细
+    rows = []
+    for yy in range(n):
+        row = []
+        for xx in range(n):
+            cx, cy = xx + 0.5, yy + 0.5
+            # 到圆角矩形边界的距离（里面为负）
+            qx, qy = abs(cx - n / 2) - (n / 2 - r), abs(cy - n / 2) - (n / 2 - r)
+            out = (max(qx, 0) ** 2 + max(qy, 0) ** 2) ** 0.5 + min(max(qx, qy), 0) - r
+            inside = max(0.0, min(1.0, 0.5 - out))           # 在框内的比例
+            if inside <= 0:
+                row.append(bg)
+                continue
+            edge = max(0.0, min(1.0, out + bw + 0.5))        # 落在边框上的比例
+            col = _mix(fill, border, edge)
+            if checked:
+                d = min(_seg_dist(cx, cy, *pts[0], *pts[1]), _seg_dist(cx, cy, *pts[1], *pts[2]))
+                a = max(0.0, min(1.0, tw / 2 + 0.5 - d))
+                if a > 0:
+                    col = _mix(col, tick, a)
+            row.append(_mix(bg, col, inside))
+        row += [bg] * gap                     # 右边留空，和文字隔开
+        rows.append("{" + " ".join(row) + "}")
+    img.configure(width=n + gap, height=n)
+    img.put(" ".join(rows), to=(0, 0))
+
+
 def _base_dir():
     if getattr(sys, "frozen", False):
         return os.path.dirname(sys.executable)
@@ -513,6 +559,23 @@ class App:
 
         self._apply_palette(style)
 
+    CHECK_STYLES = {  # 名字: (勾选, 底色, 边框)
+        "off": (False, "#FFFFFF", "#A7ADB3"), "hover": (False, "#FFFFFF", "#0F7A3C"),
+        "on": (True, "#0F7A3C", "#0F7A3C"),
+        "dis_off": (False, "#F3F4F5", "#D0D4D8"), "dis_on": (True, "#A9CDB6", "#A9CDB6"),
+    }
+
+    def _make_check_images(self):
+        """勾选框图片：第一次创建，之后（缩放时）按新尺寸重画同一批图片，控件自动更新。"""
+        n = max(11, round(self.px(15) * self.zoom))
+        if getattr(self, "_chk_size", None) == n:
+            return
+        if not hasattr(self, "_chk"):
+            self._chk = {k: tk.PhotoImage(master=self.root) for k in self.CHECK_STYLES}
+        for k, (checked, fill, border) in self.CHECK_STYLES.items():
+            draw_checkbox(self._chk[k], n, checked, fill, border, bg=C["page"], gap=max(3, round(n * 0.35)))
+        self._chk_size = n
+
     def _apply_palette(self, style):
         """配色：浅灰窗口、白色内容区、绿色强调（clam 主题才能改颜色，Windows 的 vista 主题改不了）。"""
         F = self.F
@@ -549,6 +612,20 @@ class App:
         style.map("ChipOn.TButton", background=[("active", "#DDF0E4")])
         for name in ("Danger.TButton", "Page.TButton"):
             style.configure(name)
+        # 勾选框：clam 主题自带的是叉号，换成自己画的对号（绿底白勾）
+        self._make_check_images()
+        try:
+            style.element_create("Yz.Checkbutton.indicator", "image", self._chk["off"],
+                                 ("disabled", "selected", self._chk["dis_on"]), ("disabled", self._chk["dis_off"]),
+                                 ("selected", self._chk["on"]), ("active", self._chk["hover"]),
+                                 border=0, sticky="")
+        except tk.TclError:
+            pass                                       # 已经建过（重复调用时）
+        style.layout("TCheckbutton", [("Checkbutton.padding", {"sticky": "nswe", "children": [
+            ("Yz.Checkbutton.indicator", {"side": "left", "sticky": ""}),
+            ("Checkbutton.focus", {"side": "left", "sticky": "w", "children": [
+                ("Checkbutton.label", {"sticky": "nswe"})]})]})])
+        style.configure("TCheckbutton", padding=(0, 2, 4, 2))
         # 勾选框、输入框
         for w in ("TCheckbutton", "TRadiobutton"):
             style.configure(w, background=P, indicatorbackground=P, indicatorforeground=A,
@@ -712,6 +789,7 @@ class App:
         for key, f in self._fonts.items():
             f.configure(size=max(6, round(key[0] * z)))
         self._scale_text_fonts()
+        self._make_check_images()
         ttk.Style().configure("Treeview", rowheight=self._row_h())
         for c, w in self.col_widths.items():
             self.tree.column(c, width=int(self.px(w) * z))
