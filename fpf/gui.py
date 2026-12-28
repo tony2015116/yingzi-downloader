@@ -115,15 +115,18 @@ UI: UIScale | None = None      # App 启动时创建
 # 日志框: 按 cli 风格上色
 # ==============================================================================
 class LogView:
-    COLORS = {"success": "#1a7f37", "info": "#0969da", "step": "#0969da", "warn": "#bf8700",
-              "danger": "#cf222e", "file": "#0550ae", "val": "#0550ae", "field": "#1a7f37",
-              "dim": "#8c959f", "dangertext": "#cf222e"}
+    # 和下载器界面同一套颜色：绿 = 完成，深青 = 提示 / 文件，琥珀 = 注意，红 = 出错
+    COLORS = {"success": "#0F7A3C", "info": "#1F6F8B", "step": "#1F6F8B", "warn": "#9A5B00",
+              "danger": "#B42318", "file": "#1F6F8B", "val": "#1F6F8B", "field": "#0F7A3C",
+              "dim": "#8A939C", "dangertext": "#B42318"}
 
     def __init__(self, parent, height=10):
         frame = ttk.Frame(parent)
         self.frame = frame
         self.txt = tk.Text(frame, height=height, wrap="word", font=MONO, relief="flat",
-                           background="#fbfbfb", padx=8, pady=6, spacing1=1)
+                           background="#FAFBFB", foreground="#1F2328", selectbackground="#D9EFE1",
+                           highlightthickness=1, highlightbackground="#DDE1E5", highlightcolor="#DDE1E5",
+                           padx=8, pady=6, spacing1=1)
         sb = ttk.Scrollbar(frame, orient="vertical", command=self.txt.yview)
         self.txt.configure(yscrollcommand=sb.set)
         self.txt.pack(side="left", fill="both", expand=True)
@@ -131,7 +134,7 @@ class LogView:
         for tag, color in self.COLORS.items():
             self.txt.tag_configure(tag, foreground=color)
         self.txt.tag_configure("strong", font=MONO_BOLD)
-        self.txt.tag_configure("h1", foreground="#24292f", font=MONO_BOLD)
+        self.txt.tag_configure("h1", foreground="#1F2328", font=MONO_BOLD)
         self.sym = SYMBOLS_WIN if sys.platform.startswith("win") else SYMBOLS
         self.step_line = None
 

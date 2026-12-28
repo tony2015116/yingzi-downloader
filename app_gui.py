@@ -112,6 +112,8 @@ STATE_TEXT = {"wait": "○  等待", "start": "◐  下载中", "ok": "✔  完�
               "stopped": "■  已停止", "cancel": "·  未执行", "skip": "↷  已存在·跳过"}
 STATE_COLOR = {"wait": "#5B6570", "start": "#9A5B00", "ok": "#0F7A3C", "empty": "#7A5D00", "fail": "#B42318",
                "stopped": "#B54708", "cancel": "#6B7280", "skip": "#1F6F8B"}
+# 运行日志文字颜色（和任务列表的状态色同一套）
+LOG_COLOR = {"ok": "#0F7A3C", "err": "#B42318", "warn": "#9A5B00", "head": "#1F6F8B"}
 # 任务列表整行底色：一眼看出哪些完成、哪些失败（等待中的不上色）
 STATE_BG = {"start": "#FFF4D6", "ok": "#E8F5EC", "empty": "#FBF6E2", "fail": "#FDE8E7",
             "stopped": "#FFEFE0", "cancel": "#F1F2F4", "skip": "#E8F2F6"}
@@ -601,6 +603,8 @@ class App:
         style.configure("PageHint.TLabel", foreground=C["accent_text"])
         style.configure("Link.TLabel", foreground=A, font=F(9, "bold"))
         style.configure("LogLine.TLabel", foreground=C["label"], font=F(9, "mono"), background=C["log_bg"])
+        for k, col in LOG_COLOR.items():                 # 收起时那一行也按内容上色
+            style.configure(f"LogLine{k}.TLabel", foreground=col, font=F(9, "mono"), background=C["log_bg"])
         style.configure("LogBar.TFrame", background=C["log_bg"])
         style.configure("LogBar.TLabel", background=C["log_bg"], font=F(9, "bold"))
         style.configure("LogBarHint.TLabel", background=C["log_bg"], foreground=M)
@@ -2155,6 +2159,7 @@ class App:
         self.log_toggle.pack(side="left")
         self.log_last = tk.StringVar(value="")
         last = ttk.Label(inner, textvariable=self.log_last, style="LogLine.TLabel", cursor="hand2")
+        self.log_last_label = last
         last.pack(side="left", padx=(12, 0), fill="x", expand=True)
         for w in (self.log_toggle, last):
             w.bind("<Button-1>", lambda e: self._toggle_log())
@@ -2183,10 +2188,10 @@ class App:
         sb.grid(row=0, column=1, sticky="ns")
         self.log_text.configure(yscrollcommand=sb.set)
         self.log_text.tag_configure("time", foreground=C["log_time"])
-        self.log_text.tag_configure("err", foreground="#C42B1C")
-        self.log_text.tag_configure("ok", foreground="#107C10")
-        self.log_text.tag_configure("warn", foreground="#B8650A")
-        self.log_text.tag_configure("head", foreground="#005FB8")
+        self.log_text.tag_configure("err", foreground=LOG_COLOR["err"])
+        self.log_text.tag_configure("ok", foreground=LOG_COLOR["ok"])
+        self.log_text.tag_configure("warn", foreground=LOG_COLOR["warn"])
+        self.log_text.tag_configure("head", foreground=LOG_COLOR["head"], font=self.F(9, "mono", "bold"))
         self.log_open = False
         if self.settings.get("log_open"):
             self._toggle_log()
@@ -3408,6 +3413,7 @@ class App:
             tag = ("head",)
         if hasattr(self, "log_last"):
             self.log_last.set(full if len(full) < 150 else full[:148] + "…")
+            self.log_last_label.configure(style=f"LogLine{tag[0]}.TLabel" if tag else "LogLine.TLabel")
         self.log_text.configure(state="normal")
         self.log_text.insert("end", full[:10] + " ", ("time",))
         self.log_text.insert("end", line + "\n", tag)
