@@ -118,6 +118,9 @@ def test_after_download_no_false_alarm_between_in_and_out(tmp_path):
         assert len(app_fpf.after_download("transfer", str(t), lambda s: None, alerts, force=True)) == 2
         assert alerts == []
     assert not list(t.glob("*列变化记录*"))
+    log = (t / "猪只转移_转出.log").read_text(encoding="utf-8")            # 每组结果旁边一份同名日志
+    assert "已导出" in log and "ZYOUT2" in log and "ZYIN1" not in log
+    assert (t / "猪只转移_转入.log").exists()
 
 
 def _csv_cfg(extra=None):

@@ -434,6 +434,7 @@ def after_download(kind, root, log, alerts=None, force=False):
         return []
     from fpf.breed import RULES_PATH, load_saved_rules
     from fpf.pipeline import EXPORT_FORMATS, run_pipeline
+    from fpf.app_io import log_path_for, write_log_file
     from fpf.report import PlainSink, Reporter
     from fpf import schema
     cfg = load_cfg()
@@ -462,7 +463,9 @@ def after_download(kind, root, log, alerts=None, force=False):
         log(f"整理成 R 文件：{os.path.basename(out)}（合并「{os.path.basename(root)}」里的 {len(files)} 个文件）")
         if note:
             log("  " + note)
-        rep = Reporter(PlainSink(lambda s: log("  " + s if s.strip() else s)))
+        sink = PlainSink(lambda s: log("  " + s if s.strip() else s))   # 同时记下这一组的输出，写到结果旁边的 .log
+        rep = Reporter(sink)
+        tb = None
         try:
             df, path = run_pipeline(files, task=task, skip=st["skip"], header_rows=st["header_rows"],
                                     header_fill=st["header_fill"], sheet=st["sheet"], on_error=st["on_error"],
@@ -476,8 +479,12 @@ def after_download(kind, root, log, alerts=None, force=False):
             if alerts is not None:
                 alerts += [f"{os.path.basename(out)}：{a}" for a in df.attrs.get("schema_alerts") or []]
         except Exception as e:
+            import traceback
+            tb = traceback.format_exc()
             first = str(e).splitlines()[0] if str(e) else type(e).__name__
             log(f"整理失败（下载的文件不受影响）：{first}")
+            sink.lines.append(f"整理失败：{first}")
+        write_log_file(log_path_for(out), sink.lines, tb)   # 和「数据处理」页一样：结果同名 .log，每次覆盖
     return written
 
 
