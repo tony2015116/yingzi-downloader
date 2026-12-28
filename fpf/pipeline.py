@@ -319,7 +319,8 @@ def _run_split_by_type(files, task, out_path, fmt, rep, t0, options, **kw):
         alerts += [f"{k}：{a}" for a in df.attrs.get("schema_alerts") or []]
         unread += list(df.attrs.get("unread") or [])
     out = pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame()
-    out.attrs.update(written_all=written_all, schema_alerts=alerts, unread=unread)
+    out.attrs.update(written_all=written_all, schema_alerts=alerts, unread=unread,
+                     out_base=(stem + ext) if stem else None)   # 不带 _转入 / _转出 的输出名：界面回填、日志用它
     return out, (written_all[0] if written_all else None)
 
 

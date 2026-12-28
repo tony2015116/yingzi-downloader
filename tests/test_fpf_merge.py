@@ -194,6 +194,7 @@ def test_pipeline_split_transfer_by_type(tmp_path):
     df, written = run_pipeline([str(d)], task="transfer", out_path=str(tmp_path / "结果" / "清洗_转入.csv"),
                                fmt="csv", options={"split_by_type": True}, log=lambda s: None, baseline=False)
     assert [os.path.basename(p) for p in df.attrs["written_all"]] == ["清洗_转入.csv", "清洗_转出.csv"]
+    assert os.path.basename(df.attrs["out_base"]) == "清洗.csv"               # 回填输出框、日志名用它，不带 _转入
     # 不勾选：照旧一个文件
     df, written = run_pipeline([str(d)], task="transfer", out_path=out, fmt="csv",
                                log=lambda s: None, baseline=False)

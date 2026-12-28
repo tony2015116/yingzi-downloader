@@ -450,8 +450,11 @@ class TaskTab:
         log_file = log_path_for(opts["out_path"])
         try:
             df, written = run_pipeline(files, log=rep, **opts)
-            write_log_file(log_path_for(written), file_sink.lines)
-            self.msgq.put(("out", written))
+            # 分转入 / 转出导出时，写出的第一个文件是「…_转入」；输出框和日志要用不带类型的名字，
+            # 否则输出框被改成「…_转入.rds」并自动保存，下次就成了「…_转入_转入」
+            base = df.attrs.get("out_base") or written
+            write_log_file(log_path_for(base), file_sink.lines)
+            self.msgq.put(("out", base))
             unread = df.attrs.get("unread") or []
             alerts = df.attrs.get("schema_alerts") or []
             info = f"{df.shape[0]:,} 行 × {df.shape[1]} 列\n" + "\n".join(df.attrs.get("written_all") or [written])
