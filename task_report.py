@@ -1277,9 +1277,9 @@ def _download_and_read(driver, url, tries=2):
                 time.sleep(2)
         why = f"读不了（{str(err)[:60]}）"
         try:
-            os.remove(path)
-        except OSError:
-            pass
+            os.remove(path)                  # 坏文件不留在下载文件夹里（以前会留下打不开的「母猪综合查询_时间_公司.xlsx」）
+        except OSError as e:
+            log(f"  坏文件删不掉（{e}），请手动删除：{path}")
         if k + 1 < tries:
             log(f"  下载的文件{why}，重新下载一次 ...")
     return None, None, None, why
