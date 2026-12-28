@@ -946,45 +946,14 @@ class App:
         c_f.pack(side="left", padx=(20, 0))
         self.lock_widgets += [sp_r, c_f]
 
-        ttk.Label(f, text="分文件夹").grid(row=5, column=0, **lp)
         row = ttk.Frame(f)
-        row.grid(row=5, column=1, sticky="w")
-        self.r_layout = self._layout_box(row, "report_layout")
-        self.r_whole_q = tk.BooleanVar(value=bool(self.settings.get("report_whole_quarter", True)))
-        c_q = ttk.Checkbutton(row, text="整季度不到 5 万条时一次导出（超过自动逐月导出）", variable=self.r_whole_q,
-                              command=lambda: self._save_settings())
-        c_q.pack(side="left", padx=(16, 0))
-        self.lock_widgets.append(c_q)
-
-        row = ttk.Frame(f)
-        row.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        ttk.Label(row, text="含整月的范围按月逐月导出（每月一个文件）；「分文件夹」只决定放进哪层文件夹，自动 = 去年 / 本年至今放年份文件夹、季度放季度文件夹、单月放月份文件夹",
+        row.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        ttk.Label(row, text="含整月的范围（季度、去年、本年至今…）自动按月拆成多个任务；不足一个月的放在配种 / 分娩 / 断奶文件夹下；仍超 5 万条再分段",
                   style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_report)
         b.pack(side="right")
         self._after_check(row, "report")
         self.lock_widgets.append(b)
-
-    LAYOUT_CHOICES = ["自动", "按月", "按季度", "按年"]
-    _LAYOUT_KEYS = {"自动": "auto", "按月": "month", "按季度": "quarter", "按年": "year"}
-
-    def _layout_box(self, parent, key):
-        """「分文件夹」下拉框：自动 / 按月 / 按季度 / 按年。选了马上保存到设置。"""
-        names = {v: k for k, v in self._LAYOUT_KEYS.items()}
-        var = tk.StringVar(value=names.get(self.settings.get(key) or "auto", "自动"))
-        cb = ttk.Combobox(parent, textvariable=var, values=self.LAYOUT_CHOICES, state="readonly", width=8,
-                          justify="center")
-        cb.pack(side="left")
-
-        def changed(*_):
-            self.settings[key] = self._LAYOUT_KEYS.get(var.get(), "auto")
-            self._save_settings()
-        var.trace_add("write", changed)
-        self.lock_widgets.append(cb)
-        return var
-
-    def _layout_choice(self, var):
-        return self._LAYOUT_KEYS.get(var.get(), "auto")
 
     def _set_range(self, s, e):
         self.r_start.set(s.isoformat())
@@ -1069,20 +1038,17 @@ class App:
             return
         if e > today:
             e = today                                   # 未来的日期没有数据：只下载到今天
-        n_pieces = len(sp.month_pieces(s, e))           # 含完整月就按月拆开，避免超过 5 万条
-        total = len(orgs) * len(fields) * n_pieces
-        if total > 60 and not messagebox.askyesno("确认", f"将生成约 {total} 个任务，确定添加吗？"):
+        pieces = sp.month_pieces(s, e)                  # 含完整月就按月拆开，避免超过 5 万条
+        total = len(orgs) * len(fields) * len(pieces)
+        if total > 60 and not messagebox.askyesno("确认", f"将生成 {total} 个任务，确定添加吗？"):
             return
         force = bool(self.r_force.get())
         self._apply_refresh_months()
-        layout = sp.resolve_layout(self._layout_choice(self.r_layout), s, e)
-        whole_q = bool(self.r_whole_q.get())
-        added = dup = skipped = n_q = 0
+        added = dup = skipped = 0
         for org in orgs:
             for fld in fields:
-                for a, b in self._report_pieces(org, fld, s, e, whole_q):
-                    n_q += rp._is_full_quarter(a, b)
-                    r = self._add_report_task(org, fld, a, b, force, layout)
+                for a, b in pieces:
+                    r = self._add_report_task(org, fld, a, b, force)
                     if r == "skip":
                         skipped += 1
                     elif r:
@@ -1091,9 +1057,9 @@ class App:
                         dup += 1
         self._remember_farms(LIST_REPORT, orgs)
         self._after_add(added, dup)
-        extra = [f"分文件夹：{sp.LAYOUT_LABELS[layout]}"]
-        if n_pieces > 1:
-            extra.append(f"{s} ~ {e} 已按月拆开" + (f"，{n_q} 个完整季度一次导出（超过 5 万条自动改逐月）" if n_q else ""))
+        extra = []
+        if len(pieces) > 1:
+            extra.append(f"{s} ~ {e} 已按月拆成 {len(pieces)} 段")
         if skipped:
             extra.append(f"{skipped} 个整月以前已下载，已跳过")
         if extra:
@@ -1110,33 +1076,19 @@ class App:
         tr.CONFIG["REFRESH_RECENT_MONTHS"] = n
         return n
 
-    def _report_pieces(self, org, fld, s, e, whole_q):
-        """日期范围 → 要添加的任务（逐月；勾了整季度一次导出时完整的季度合成一个）。要先知道下载文件夹，才能看以前下过什么。"""
-        rp.CONFIG["DOWNLOAD_DIR"] = self._kind_dir(self.dir_var.get().strip() or default_root(), "report")
-        self._apply_folder_config()
-        return rp.plan_pieces(fld, org, s, e, whole_q)
-
-    @staticmethod
-    def _report_tag(a, b):
-        if sp.is_full_month(a, b):
-            return f"{a:%Y年%m月}"
-        if sp.is_full_quarter(a, b):
-            return f"{a:%Y年}第{(a.month - 1) // 3 + 1}季度（整季度）"
-        return f"{a} ~ {b}"
-
-    def _add_report_task(self, org, fld, a, b, force=False, layout="month"):
+    def _add_report_task(self, org, fld, a, b, force=False):
         """添加一个母猪综合查询任务。返回 True = 新添加；False = 列表里已有；"skip" = 以前已下载过，标为跳过。
-        先按当前「保存到」目录检查是否已下载过（整月 / 整季度、且不是最近要刷新的月份才跳过）。"""
-        tag = self._report_tag(a, b)
+        先按当前「保存到」目录检查是否已下载过（整月、且不是最近要刷新的月份才跳过）。"""
+        tag = f"{a:%Y年%m月}" if sp.is_full_month(a, b) else f"{a} ~ {b}"
         t, new = self._add("report", f"{org} · {fld}  {tag}", org=org, field=fld,
-                           start=a.isoformat(), end=b.isoformat(), layout=layout or "month")
+                           start=a.isoformat(), end=b.isoformat())
         if not new and not (force and t["state"] == "skip"):
             return False
         info = None
         if not force:
             rp.CONFIG["DOWNLOAD_DIR"] = self._kind_dir(self.dir_var.get().strip() or default_root(), "report")
             self._apply_folder_config()
-            info = rp.skip_info(rp.make_group(fld, a.isoformat(), b.isoformat(), org, layout))
+            info = rp.skip_info(rp.make_group(fld, a.isoformat(), b.isoformat(), org))
         if info:
             path, n = info
             t.update(state="skip", path=path, n=None, count="" if n is None else f"{n:,}",
@@ -1210,10 +1162,8 @@ class App:
         row = ttk.Frame(f)
         row.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         self.split_var = tk.BooleanVar(value=bool(self.settings.get("split_month", True)))
-        ttk.Checkbutton(row, text="按月拆分（每个月一个任务；数据多时更稳）",
+        ttk.Checkbutton(row, text="按月拆分（每个月一个任务、一个文件夹；数据多时更稳）",
                         variable=self.split_var).pack(side="left")
-        ttk.Label(row, text="   分文件夹").pack(side="left", padx=(0, 6))
-        self.t_layout = self._layout_box(row, "transfer_layout")
         ttk.Label(row, text="  多个场用 ; 隔开", style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_transfer)
         row2 = ttk.Frame(f)
@@ -1316,7 +1266,6 @@ class App:
             messagebox.showwarning("提示", "请选择或输入所在场（场列表为空时请先点「编辑场列表…」）")
             return
         ranges = month_ranges(y1, m1, y2, m2, bool(self.split_var.get()))
-        layout = sp.resolve_layout(self._layout_choice(self.t_layout), ranges[0][0], ranges[-1][1])
         total = len(farms) * len(ranges)
         if total > 60 and not messagebox.askyesno("确认", f"将生成 {total} 个任务，确定添加吗？"):
             return
@@ -1325,7 +1274,7 @@ class App:
         added = dup = skipped = 0
         for fm in farms:
             for a, b in ranges:
-                r = self._add_transfer_task(fm, a, b, force, layout)
+                r = self._add_transfer_task(fm, a, b, force)
                 if r == "skip":
                     skipped += 1
                 elif r:
@@ -1334,22 +1283,21 @@ class App:
                     dup += 1
         self._remember_farms(LIST_TRANSFER, farms)
         self._after_add(added, dup)
-        self.status_var.set(self.status_var.get() + f"（分文件夹：{sp.LAYOUT_LABELS[layout]}"
-                            + (f"；{skipped} 个整月以前已下完，已跳过）" if skipped else "）"))
+        if skipped:
+            self.status_var.set(self.status_var.get() + f"（{skipped} 个整月以前已下完，已跳过）")
         if force:
             self.t_force.set(False)
 
-    def _add_transfer_task(self, fm, a, b, force=False, layout="month"):
+    def _add_transfer_task(self, fm, a, b, force=False):
         """添加一个猪只转移任务。返回 True / False（已在列表）/ "skip"（以前已完整下完的整月）。"""
-        t, new = self._add("transfer", f"{fm}  {a} ~ {b}", farm=fm, start=a.isoformat(), end=b.isoformat(),
-                           layout=layout or "month")
+        t, new = self._add("transfer", f"{fm}  {a} ~ {b}", farm=fm, start=a.isoformat(), end=b.isoformat())
         if not new and not (force and t["state"] == "skip"):
             return False
         info = None
         if not force:
             tr.CONFIG["DOWNLOAD_DIR"] = self._kind_dir(self.dir_var.get().strip() or default_root(), "transfer")
             self._apply_folder_config()
-            info = tr.skip_info(tr.make_group(fm, a.isoformat(), b.isoformat(), layout))
+            info = tr.skip_info(tr.make_group(fm, a.isoformat(), b.isoformat()))
         if info:
             path, n = info
             t.update(state="skip", path=path, n=None, count="" if n is None else f"{n:,}",
@@ -2664,9 +2612,9 @@ class App:
     @staticmethod
     def _payload(t):
         if t["kind"] == "report":
-            return rp.make_group(t["field"], t["start"], t["end"], t.get("org", ""), t.get("layout"))
+            return rp.make_group(t["field"], t["start"], t["end"], t.get("org", ""))
         if t["kind"] == "transfer":
-            return tr.make_group(t["farm"], t["start"], t["end"], t.get("layout"))
+            return tr.make_group(t["farm"], t["start"], t["end"])
         if t["kind"] == "genetic":
             return gn.make_task(t["farm"], t["start"], t["end"], list(t["codes"]), t["trait"])
         if t["kind"] == "ebv":
@@ -3014,20 +2962,14 @@ class App:
         for kind, params in sp.expand(self.sched["templates"], self.sched["rule"]):
             if kind == "report":
                 a_, b_ = datetime.date.fromisoformat(params["start"]), datetime.date.fromisoformat(params["end"])
-                org, fld, lay = params["org"], params["field"], params["layout"]
-                for x, y in self._report_pieces(org, fld, a_, b_, params["whole_quarter"]):
-                    if self._add_report_task(org, fld, x, y, False, lay) == "skip":
-                        n_skip += 1
-                        continue
-                    t, _ = self._add("report", f"{org} · {fld}  {self._report_tag(x, y)}", org=org, field=fld,
-                                     start=x.isoformat(), end=y.isoformat(), layout=lay)
-                    if t not in objs:
-                        objs.append(t)
-                continue
+                if self._add_report_task(params["org"], params["field"], a_, b_) == "skip":
+                    n_skip += 1
+                    continue
+                desc = f"{params['org']} · {params['field']}  " + \
+                    (f"{a_:%Y年%m月}" if sp.is_full_month(a_, b_) else f"{a_} ~ {b_}")
             elif kind == "transfer":
                 if self._add_transfer_task(params["farm"], datetime.date.fromisoformat(params["start"]),
-                                           datetime.date.fromisoformat(params["end"]), False,
-                                           params["layout"]) == "skip":
+                                           datetime.date.fromisoformat(params["end"])) == "skip":
                     n_skip += 1
                     continue
                 desc = f"{params['farm']}  {params['start']} ~ {params['end']}"
@@ -3056,11 +2998,9 @@ class App:
         out = []
         for t in self.tasks:
             if t["kind"] == "report":
-                tp = {"kind": "report", "org": t.get("org", ""), "field": t["field"],
-                      "layout": self._layout_choice(self.r_layout), "whole_quarter": bool(self.r_whole_q.get())}
+                tp = {"kind": "report", "org": t.get("org", ""), "field": t["field"]}
             elif t["kind"] == "transfer":
-                tp = {"kind": "transfer", "farm": t["farm"], "split": bool(self.split_var.get()),
-                      "layout": self._layout_choice(self.t_layout)}
+                tp = {"kind": "transfer", "farm": t["farm"], "split": bool(self.split_var.get())}
             elif t["kind"] == "genetic":
                 tp = {"kind": "genetic", "trait": t["trait"], "farm": t["farm"], "codes": list(t["codes"]),
                       "dated": bool(t["start"]), "split": bool(self.g_split.get())}
@@ -3315,10 +3255,8 @@ class App:
             s, e = (_valid_date(p[1]), _valid_date(p[2])) if len(p) in (3, 4) else (None, None)
             if len(p) in (3, 4) and p[0] in rp.DATE_FIELDS and s and e and s <= e:
                 org = p[3] if len(p) == 4 else rp.DEFAULT_ORG
-                e = min(e, datetime.date.today())
-                lay = sp.resolve_layout(self.settings.get("report_layout"), s, e)
-                for a, b in self._report_pieces(org, p[0], s, e, bool(self.settings.get("report_whole_quarter", True))):
-                    self._add_report_task(org, p[0], a, b, False, lay)
+                for a, b in sp.month_pieces(s, min(e, datetime.date.today())):
+                    self._add_report_task(org, p[0], a, b)
             else:
                 bad.append(item)
         for item in (arg("--transfer") or "").split(";"):
@@ -3337,10 +3275,9 @@ class App:
                 except ValueError:
                     rng = None
             if rng and p[0]:
-                lay = sp.resolve_layout(self.settings.get("transfer_layout"), rng[0][0], rng[-1][1])
                 for a, b in rng:
                     if a <= b:
-                        self._add_transfer_task(p[0], a, b, False, lay)
+                        self._add_transfer_task(p[0], a, b)
             else:
                 bad.append(item)
         spec = arg("--sow")

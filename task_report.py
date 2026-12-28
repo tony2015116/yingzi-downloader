@@ -122,15 +122,11 @@ def query_total(driver):
         return None
 
 
-def make_group(field, start, end, org="", layout=None):
-    """org：页面右上角要选的公司 / 场；留空 = 不切换，用页面当前选中的。
-    layout：分到哪一层文件夹（month 按月 / quarter 按季度 / year 按年），None = 按月。"""
+def make_group(field, start, end, org=""):
+    """org：页面右上角要选的公司 / 场；留空 = 不切换，用页面当前选中的。"""
     org = (org or "").strip()
     name = f"{field}_{start}~{end}"
-    g = {"name": f"{org}_{name}" if org else name, "org": org, "filters": {field: f"{start} ~ {end}"}}
-    if layout in core.LAYOUTS:
-        g["layout"] = layout
-    return g
+    return {"name": f"{org}_{name}" if org else name, "org": org, "filters": {field: f"{start} ~ {end}"}}
 
 
 # =====================================================================
@@ -1427,23 +1423,19 @@ def field_folder_name(field):
 
 
 def report_folder(group):
-    """母猪综合查询的保存位置（「分文件夹」= 任务的 layout）：
-       整月      按月 配种 › 2026年 › 06月；按季度 配种 › 2026年 › 第2季度；按年 配种 › 2026年
-       整季度    按季度 配种 › 2026年 › 第2季度；按月 / 按年 配种 › 2026年（整季度一次导出时）
-       不足一个月（今天、近 7 天、本月至今……）或跨多个月没拆开 → 直接放在 配种 文件夹下
+    """母猪综合查询的保存位置：
+       母猪综合查询 › 配种 › 2026年 › 06月 › …  —— 日期范围正好是一个完整的自然月
+       母猪综合查询 › 配种 › …                  —— 不足一个月（今天、近 7 天、本月至今……）或跨多个月没拆开
        关闭「按年 / 月自动分文件夹」时，都直接放在 配种 / 分娩 / 断奶 文件夹下。"""
     fld = _date_filter(group)
     if fld is None or CONFIG.get("FLAT"):
         return CONFIG["DOWNLOAD_DIR"]
     field, a, b = fld
     base = os.path.join(CONFIG["DOWNLOAD_DIR"], field_folder_name(field))
-    if not CONFIG.get("DATE_FOLDERS", True):
-        return base
-    layout = group.get("layout") or "month"
-    if _is_full_month(a, b):
-        return core.period_folder(base, a, b, layout)
-    if _is_full_quarter(a, b):
-        return core.period_folder(base, a, b, "quarter" if layout == "quarter" else "year")
+    full_month = (a.day == 1 and a.year == b.year and a.month == b.month
+                  and b.day == calendar.monthrange(b.year, b.month)[1])
+    if CONFIG.get("DATE_FOLDERS", True) and full_month:
+        return os.path.join(base, f"{a.year}年", f"{a.month:02d}月")
     return base
 
 
@@ -1452,101 +1444,28 @@ def _is_full_month(a, b):
             and b.day == calendar.monthrange(b.year, b.month)[1])
 
 
-def _is_full_quarter(a, b):
-    return (a.day == 1 and a.month % 3 == 1 and a.year == b.year and b.month == a.month + 2
-            and b.day == calendar.monthrange(b.year, b.month)[1])
-
-
-def _quarter_range(d):
-    q0 = (d.month - 1) // 3 * 3 + 1
-    return datetime.date(d.year, q0, 1), datetime.date(d.year, q0 + 2, calendar.monthrange(d.year, q0 + 2)[1])
-
-
-def _prefix(field, org):
-    return f"{TITLE}_" + sanitize(f"{org}_{field}" if org else field) + "_"      # 与 _stem() 的命名一致
-
-
-def period_files(field, org=""):
-    """这个日期字段、这个公司 / 场以前下载的所有文件：[(开始, 结束, 路径)]。
-    按月 / 按季度 / 按年 / 零散 几种文件夹都找（换过「分文件夹」也认得）；「_分段」文件夹算一份（要有分段明细）。"""
-    if CONFIG.get("FLAT"):
-        roots, depth = [CONFIG["DOWNLOAD_DIR"]], 0
-    else:
-        roots, depth = [os.path.join(CONFIG["DOWNLOAD_DIR"], field_folder_name(field))], 3
-    pat = re.compile(re.escape(_prefix(field, org))
-                     + r"(\d{4}-\d{2}-\d{2})~(\d{4}-\d{2}-\d{2})(?:_\d+条|_条数未知)?(?:_\d+)?(\.xlsx|_分段)$", re.I)
-    out = []
-    for root in roots:
-        top = root.rstrip("\\/").count(os.sep)
-        for dirpath, dirnames, filenames in os.walk(root):
-            lvl = dirpath.rstrip("\\/").count(os.sep) - top
-            keep = []
-            for d in dirnames:
-                m = pat.fullmatch(d)
-                if m and m.group(3).lower() == "_分段":
-                    if os.path.isfile(os.path.join(dirpath, d, "分段明细.csv")):
-                        out.append((m.group(1), m.group(2), os.path.join(dirpath, d)))
-                elif not d.startswith(".") and lvl < depth:
-                    keep.append(d)
-            dirnames[:] = keep
-            for f in filenames:
-                m = pat.fullmatch(f)
-                if m and m.group(3).lower() == ".xlsx":
-                    path = os.path.join(dirpath, f)
-                    try:
-                        if os.path.getsize(path) > 0:
-                            out.append((m.group(1), m.group(2), path))
-                    except OSError:
-                        pass
-    res = []
-    for a, b, path in out:
-        try:
-            res.append((datetime.date.fromisoformat(a), datetime.date.fromisoformat(b), path))
-        except ValueError:
-            pass
-    return res
-
-
-def _rows_of(path):
-    """已下载结果的条数：文件名里的 N条，分段文件夹看「分段明细.csv」的合计。"""
-    if os.path.isdir(path):
-        try:
-            with open(os.path.join(path, "分段明细.csv"), encoding="utf-8-sig") as fh:
-                for r in csv.reader(fh):
-                    if r and r[0] == "合计" and len(r) >= 4 and r[3].strip().isdigit():
-                        return int(r[3])
-        except OSError:
-            pass
-        return None
-    m = re.search(r"_(\d+)条\.xlsx$", path)
-    return int(m.group(1)) if m else None
-
-
 def existing_download(group):
     """这个任务以前下载好的结果：(路径, 条数) —— 整份文件 任务名_N条.xlsx，或带「分段明细.csv」的完整分段文件夹。
-    按月 / 按季度 / 按年哪种文件夹里都算；整月任务被以前「整季度一次导出」的文件覆盖时也算。没有返回 None。
-    只看文件在不在：手动删掉文件，下次就会重新下载。"""
-    fld = _date_filter(group)
-    if fld is None:
-        return None
-    field, a, b = fld
-    files = period_files(field, group.get("org", ""))
-    same = [p for x, y, p in files if (x, y) == (a, b)]
-    if not same and _is_full_month(a, b):
-        qa, qb = _quarter_range(a)
-        same = [p for x, y, p in files if (x, y) == (qa, qb)]
-    if not same:
-        return None
-    here = report_folder(group)
-    p = max(same, key=lambda f: (os.path.dirname(f) == here, os.path.getmtime(f)))
-    return p, _rows_of(p)
-
-
-def quarter_file(field, org, a):
-    """a 所在季度以前「整季度一次导出」的文件（路径），没有返回 None。"""
-    qa, qb = _quarter_range(a)
-    same = [p for x, y, p in period_files(field, org) if (x, y) == (qa, qb)]
-    return max(same, key=os.path.getmtime) if same else None
+    没有返回 None。只看文件在不在：手动删掉文件，下次就会重新下载。"""
+    folder, stem = report_folder(group), _stem(group)
+    files = [f for f in _same_task_files(folder, stem) if os.path.getsize(f) > 0]
+    if files:
+        f = max(files, key=os.path.getmtime)
+        m = re.search(r"_(\d+)条\.xlsx$", f)
+        return f, (int(m.group(1)) if m else None)
+    seg = os.path.join(folder, stem + "_分段")
+    detail = os.path.join(seg, "分段明细.csv")
+    if os.path.isfile(detail):
+        rows = None
+        try:
+            with open(detail, encoding="utf-8-sig") as fh:
+                for r in csv.reader(fh):
+                    if r and r[0] == "合计" and len(r) >= 4 and r[3].strip().isdigit():
+                        rows = int(r[3])
+        except OSError:
+            pass
+        return seg, rows
+    return None
 
 
 def is_recent_month(a, today=None, n=None):
@@ -1561,49 +1480,9 @@ def skip_info(group, today=None):
     """整月任务、以前已经下载过、又不是最近要刷新的月份 → 返回 (已有路径, 条数)，可以跳过；否则 None。
     不足一个月的任务（本月至今、近 7 天……）总是重新下载。"""
     fld = _date_filter(group)
-    if fld is None:
-        return None
-    a, b = fld[1], fld[2]
-    if _is_full_quarter(a, b):                  # 整季度：其中任何一个月要刷新，就整季度重下
-        months = [datetime.date(a.year, a.month + k, 1) for k in range(3)]
-        if any(is_recent_month(m, today) for m in months):
-            return None
-        return existing_download(group)
-    if not _is_full_month(a, b) or is_recent_month(a, today):
+    if fld is None or not _is_full_month(fld[1], fld[2]) or is_recent_month(fld[1], today):
         return None
     return existing_download(group)
-
-
-def plan_pieces(field, org, a, b, whole_quarter=False):
-    """母猪综合查询要添加的任务：[(开始, 结束)]。先按月拆（month_pieces），再把完整的季度合并成一个任务：
-       · 勾了「整季度一次导出」、这个季度三个月以前都没有逐月下过 → 整季度一个任务
-         （下载时先看条数，超过 5 万条自动退回逐月导出）
-       · 以前「整季度一次导出」过、现在其中某个月要重下 → 也整季度重下（不单独下一个月，免得新旧文件重叠）
-       · 其余照旧逐月。"""
-    import schedule_plan as sp
-    pieces = sp.month_pieces(a, b)
-    ranges = {(p_, q_) for p_, q_, _ in period_files(field, org)}
-    out, i = [], 0
-    while i < len(pieces):
-        x, y = pieces[i]
-        if _is_full_month(x, y) and _quarter_range(x) in ranges:
-            # 这个月在以前整季度导出的文件里：要下就整季度重下（单独下一个月会和整季度文件重叠）
-            q = _quarter_range(x)
-            if q not in out:
-                out.append(q)
-            i += 1
-            continue
-        trio = pieces[i:i + 3]
-        if (_is_full_month(x, y) and x.month % 3 == 1 and len(trio) == 3
-                and all(_is_full_month(p, q) for p, q in trio) and trio[2][0].month == x.month + 2):
-            qa, qb = x, trio[2][1]
-            if whole_quarter and not any(r in ranges for r in trio):
-                out.append((qa, qb))
-                i += 3
-                continue
-        out.append((x, y))
-        i += 1
-    return out
 
 
 def cleanup_partials(group):
@@ -1669,8 +1548,6 @@ def download_group(driver, group):
     try:
         tmp, total, page_total = iteration(driver, group)
     except NeedSplit as e:
-        if fld and _is_full_quarter(fld[1], fld[2]):
-            return _quarter_by_months(driver, group, e)
         parts = split_group(group, e.total)
         if not parts:
             raise RuntimeError(f"「{group['name']}」{e}，且已无法再按日期拆分（单日数据超过上限）")
@@ -1700,7 +1577,7 @@ def download_group(driver, group):
             shutil.rmtree(seg_dir, ignore_errors=True)
             _write_record(group, page_total, rows1, 1, path)
             log(f"[完成] {group['name']} -> {path}（{total if total is not None else rows1} 条）")
-            _after_period(group, path)
+            _after_month(group)
             return {"path": path, "total": total, "rows": rows1, "parts": 1}
         with open(os.path.join(seg_dir, "分段明细.csv"), "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f)
@@ -1717,7 +1594,7 @@ def download_group(driver, group):
         pages = [d.get("page") for d in done]
         _write_record(group, sum(pages) if all(p is not None for p in pages) else None, rows, len(done), seg_dir)
         log(f"[完成] {group['name']}：共 {len(done)} 段，{tot if tot is not None else rows} 条 -> {seg_dir}")
-        _after_period(group, seg_dir)
+        _after_month(group)
         return {"path": seg_dir, "total": tot, "rows": rows, "parts": len(done)}
 
     path, rows = _save(tmp, base, group, total)
@@ -1726,65 +1603,18 @@ def download_group(driver, group):
     _write_record(group, page_total, rows, 1, path)
     log(f"[完成] {group['name']} -> {path}（{os.path.getsize(path) / 1024:.0f} KB，"
         f"{total if total is not None else rows} 条）")
-    _after_period(group, path)
+    _after_month(group)
     return {"path": path, "total": total, "rows": rows, "parts": 1}
 
 
-def _quarter_by_months(driver, group, e):
-    """整季度一次导出超过上限：退回逐月导出（每个月一个文件，存到这个月该放的文件夹）。
-    三个月都下完后，删掉以前「整季度一次导出」的旧文件（已被逐月文件取代）。"""
-    field, a, b = _date_filter(group)
-    why = f"整季度 {e.total} 条" if e.total else f"整季度导出提示「{e}」"
-    log(f"「{group['name']}」{why}，超过单次导出上限 {CONFIG['EXPORT_ROW_LIMIT']} 条，改为逐月导出")
-    res = []
-    for k in range(3):
-        m0 = datetime.date(a.year, a.month + k, 1)
-        m1 = datetime.date(m0.year, m0.month, calendar.monthrange(m0.year, m0.month)[1])
-        g = make_group(field, m0.isoformat(), m1.isoformat(), group.get("org", ""), group.get("layout"))
-        log(f"== {m0:%Y年%m月}（{k + 1}/3）==")
-        res.append(download_group(driver, g))
-    for x, y, p in period_files(field, group.get("org", "")):
-        if (x, y) == (a, b):
-            _remove_old(p, "已改为逐月导出，删除以前整季度导出的文件")
-    tot = [r["total"] for r in res]
-    rows = [r["rows"] for r in res]
-    return {"path": os.path.dirname(res[-1]["path"]) if os.path.isfile(res[-1]["path"]) else res[-1]["path"],
-            "total": sum(tot) if None not in tot else None, "rows": sum(rows) if None not in rows else None,
-            "parts": sum(r["parts"] for r in res)}
-
-
-def _remove_old(path, why):
-    try:
-        if os.path.isdir(path):
-            shutil.rmtree(path)
-        else:
-            os.remove(path)
-        log(f"{why}：{rel_to(path, CONFIG['DOWNLOAD_DIR'])}")
-        return True
-    except OSError as e:
-        log(f"未能删除 {os.path.basename(path)}（{e}），可能正被 Excel 打开，下次再清理")
-        return False
-
-
-def _after_period(group, keep):
-    """整月 / 整季度下载成功后：
-       · 删掉同一日期字段、同一公司 / 场、日期完全落在这个范围里的其他下载（别的文件夹里的同一个月——换过「分文件夹」时；
-         整季度下载后，以前逐月下载的三个月），避免合并时重复；
-       · 清理被整月文件覆盖的零散文件（本月至今、近 7 天等的旧快照）。"""
+def _after_month(group):
+    """整月下载成功后：清理被它覆盖的零散文件。"""
     fld = _date_filter(group)
-    if not fld or CONFIG.get("FLAT"):
-        return
-    field, a, b = fld
-    if not (_is_full_month(a, b) or _is_full_quarter(a, b)):
-        return
-    try:
-        keep = os.path.normcase(os.path.abspath(keep))
-        for x, y, p in period_files(field, group.get("org", "")):
-            if a <= x and y <= b and os.path.normcase(os.path.abspath(p)) != keep and (_is_full_month(x, y) or _is_full_quarter(x, y)):
-                _remove_old(p, "删除被这次下载取代的旧文件")
-        cleanup_partials(group)
-    except Exception as e:          # 清理失败不影响下载结果
-        log(f"清理旧文件时出错（不影响本次下载）：{e}")
+    if fld and _is_full_month(fld[1], fld[2]):
+        try:
+            cleanup_partials(group)
+        except Exception as e:          # 清理失败不影响下载结果
+            log(f"清理零散文件时出错（不影响本次下载）：{e}")
 
 
 # =====================================================================

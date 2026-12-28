@@ -76,13 +76,9 @@ def normalize_filters(filters):
     return {FIELD_ALIASES.get(k, k): v for k, v in (filters or {}).items()}
 
 
-def make_group(farm, start, end, layout=None):
-    """layout：分到哪一层文件夹（month 按月 / quarter 按季度 / year 按年），None = 按月。"""
-    g = {"name": f"{farm}_{period_tag(start, end)}",
-         "filters": {FARM_FIELD: farm, "起始转移时间": start, "截止转移时间": end}}
-    if layout in core.LAYOUTS:
-        g["layout"] = layout
-    return g
+def make_group(farm, start, end):
+    return {"name": f"{farm}_{period_tag(start, end)}",
+            "filters": {FARM_FIELD: farm, "起始转移时间": start, "截止转移时间": end}}
 
 
 # =====================================================================
@@ -1391,16 +1387,14 @@ def record_name(info, n):
 DONE_MARK = ".下载完成.json"     # 一个任务完整下载成功（没有失败、条数齐全）后写入任务文件夹
 
 
-def task_folder(group, layout=None):
-    """不打开页面，按任务条件算出它的保存文件夹（与 download_group 的命名一致）。场不确定（当前场）时返回 None。
-    layout 不给就用任务自己的「分文件夹」。"""
+def task_folder(group):
+    """不打开页面，按任务条件算出它的保存文件夹（与 download_group 的命名一致）。场不确定（当前场）时返回 None。"""
     f = group.get("filters", {})
     farm = str(f.get(FARM_FIELD) or "").strip()
     if farm in KEEP_FARM or not all(f.get(k) for k in TIME_FIELDS):
         return None
     start, end = f["起始转移时间"], f["截止转移时间"]
-    base = core.period_folder(CONFIG["DOWNLOAD_DIR"], norm_datetime(start)[:10], norm_datetime(end, True)[:10],
-                              layout or group.get("layout") or "month")
+    base = core.period_folder(CONFIG["DOWNLOAD_DIR"], norm_datetime(start)[:10], norm_datetime(end, True)[:10])
     return os.path.join(base, sanitize(f"{TITLE}_{farm}_{period_tag(start, end)}"))
 
 
@@ -1421,14 +1415,10 @@ def skip_info(group, today=None):
     today = today or datetime.date.today()
     if (today.year * 12 + today.month) - (b.year * 12 + b.month) <= CONFIG["REFRESH_RECENT_MONTHS"]:
         return None                      # 最近的月份（含当月）：照常检查，可能有补录
-    # 换过「分文件夹」也认得：按月 / 按季度 / 按年 三种文件夹里有完成标记都算（先看这次要放的位置）
-    own = group.get("layout") or "month"
-    folders = [task_folder(group, lay) for lay in [own] + [x for x in core.LAYOUTS if x != own]]
-    mark = next((os.path.join(fd, DONE_MARK) for fd in folders
-                 if fd and os.path.isfile(os.path.join(fd, DONE_MARK))), None)
-    if not mark:
+    folder = task_folder(group)
+    mark = os.path.join(folder, DONE_MARK) if folder else None
+    if not mark or not os.path.isfile(mark):
         return None
-    folder = os.path.dirname(mark)
     try:
         import json
         with open(mark, encoding="utf-8") as fh:
@@ -1808,7 +1798,7 @@ def download_one_group(driver, group):
         farm = "当前场"
     period = period_tag(filters.get("起始转移时间", ""), filters.get("截止转移时间", ""))
     base = core.period_folder(CONFIG["DOWNLOAD_DIR"], norm_datetime(filters["起始转移时间"])[:10],
-                              norm_datetime(filters["截止转移时间"], True)[:10], group.get("layout") or "month") \
+                              norm_datetime(filters["截止转移时间"], True)[:10]) \
         if all(filters.get(f) for f in TIME_FIELDS) else CONFIG["DOWNLOAD_DIR"]
     folder = os.path.join(base, sanitize(f"{TITLE}_{farm}_{period}"))
 
