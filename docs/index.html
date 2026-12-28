@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>影子科技数据下载器 使用说明</title>
+<meta name="description" content="影子科技数据下载器（yingzi-downloader）的中文使用说明：安装与更新，六种数据下载，下载后整理成 R 文件，数据处理与列名对照，文件夹结构，定时下载和命令行。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link rel="icon" href="img/icon.png" type="image/png">
+<link rel="stylesheet" href="style.css">
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<nav class="top" aria-label="目录"><div class="wrap">
+  <b class="brand"><img src="img/icon.png" alt="" width="28" height="28">影子科技数据下载器</b>
+  <div class="scroll">
+    <a href="#start">快速开始</a><a href="#install">安装与更新</a><a href="#pages">三个页签</a><a href="#downloads">六种下载</a><a href="#tidy">整理成 R 文件</a><a href="#process">数据处理</a><a href="#headers">表头变化</a><a href="#folders">文件夹</a><a href="#schedule">定时下载</a><a href="#cli">命令行</a><a href="#settings">设置</a><a href="#faq">常见问题</a>
+  </div>
+</div></nav>
+
+<header class="hero"><div class="wrap">
+  <div>
+    <img class="logo" src="img/icon.png" alt="影子科技数据下载器图标：绿底白猪和循环箭头" width="72" height="72">
+    <span class="tag">影子科技（扬翔）养殖平台 · Windows 桌面程序</span>
+    <h1>平台上的数据，一次设置，自动下载、整理成 R 文件</h1>
+    <p class="lede">母猪综合查询、猪只转移、母猪档案、遗传性状、育种值、系谱，放进一个任务列表一次跑完。下载完自动合并、清洗，直接用 <code>readRDS()</code> 读进 R。</p>
+    <div class="btns">
+      <a class="btn main" href="https://github.com/tony2015116/yingzi-downloader/releases/latest">下载安装程序</a>
+      <a class="btn" href="#start">5 分钟上手</a>
+    </div>
+    <div class="facts"><span>六种下载</span><span>接口加速</span><span>下载后整理成 .rds</span><span>表头变化提醒</span><span>定时下载</span></div>
+  </div>
+  <figure><img class="shot" src="img/download.png" alt="数据下载页：上面是母猪综合查询的条件，下面是任务列表，完成的行是绿色，下载中的是黄色，跳过的是蓝色" width="1180" height="800"></figure>
+</div></header>
+
+<section id="start"><div class="wrap">
+  <h2>快速开始</h2>
+  <p class="intro">需要有影子科技平台的账号，电脑上装有 Chrome 或 Edge。第一次使用按这四步走一遍。</p>
+  <ol class="steps">
+    <li><b>安装</b>在<a href="https://github.com/tony2015116/yingzi-downloader/releases/latest">发布页</a>下载 <code>yingzi-downloader-setup.exe</code>，双击安装，不需要管理员权限。</li>
+    <li><b>填账号</b>打开“设置”页，填账号和密码，点“保存账号”；选好“保存到”的文件夹。</li>
+    <li><b>添加任务</b>回到“数据下载”页，选一个功能（如母猪综合查询），填条件，点“＋ 添加到任务列表”。几种任务可以一起加。</li>
+    <li><b>开始下载</b>点“开始下载”。第一次先不要勾“后台运行”，在弹出的浏览器里登录一次（有验证码就手动完成），以后会记住登录。</li>
+  </ol>
+  <div class="note">下载完，程序默认会把下载文件夹里所有同类数据合并整理成 R 文件（如 <code>母猪综合查询_配种.rds</code>），放在该功能的文件夹里。见<a href="#tidy">下载后整理成 R 文件</a>。</div>
+</div></section>
+
+<section id="install" class="alt"><div class="wrap">
+  <h2>安装与更新</h2>
+  <div class="two wide">
+    <div>
+      <h3>第一次安装</h3>
+      <ol>
+        <li>在<a href="https://github.com/tony2015116/yingzi-downloader/releases/latest">发布页</a>下载 <code>yingzi-downloader-setup.exe</code>，双击运行。安装给当前用户，不需要管理员权限。</li>
+        <li>程序没有数字签名，Windows 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。浏览器拦截下载时，选“保留”。</li>
+        <li>以前用过单个 exe 或 zip 版的，安装时选原来的文件夹，设置、记住的登录、定时下载都会继续使用。</li>
+      </ol>
+      <p>不想安装也可以下载 <code>yingzi-downloader-windows.zip</code>，解压到一个固定的文件夹，双击里面的 <code>影子科技数据下载器.exe</code>。</p>
+      <h3>检查更新</h3>
+      <ul>
+        <li>在“设置”页的“软件”里点“检查更新”。有新版本时一般只下载几百 KB 的小更新包。</li>
+        <li>新版本先在后台试启动一次，通过才换上；以后它要是打不开，程序会自动退回上一个版本。</li>
+        <li>连不上 GitHub 时，用浏览器在发布页下载 <code>yingzi-downloader-update.zip</code>，再点“检查更新”→“从文件更新”。</li>
+        <li>偶尔一个新版本换了运行环境，小更新包装不上，程序会提示下载一次完整的安装程序。</li>
+      </ul>
+      <div class="note">更新、卸载重装都不会丢设置：账号、记住的登录、任务列表、定时计划都在数据文件夹 <code>%LOCALAPPDATA%\影子科技数据下载器</code>，和程序分开放。见<a href="#settings">设置保存在哪里</a>。</div>
+    </div>
+    <figure><img class="shot" src="img/settings.png" alt="设置页：账号、运行方式、保存位置、定时下载、软件五块" loading="lazy" width="1180" height="800"><figcaption>“设置”页：账号、运行方式、保存位置、定时下载、检查更新都在这里</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="pages"><div class="wrap">
+  <h2>三个页签</h2>
+  <div class="tabs">
+    <a href="#downloads"><b>数据下载</b><span>选功能、填条件、添加任务，一个任务列表一次跑完</span></a>
+    <a href="#process"><b>数据处理</b><span>把下载的 xlsx 合并、清洗成 .rds，品种品系判定，列名对照</span></a>
+    <a href="#settings-tab"><b>设置</b><span>账号、保存位置、运行方式、定时下载、检查更新</span></a>
+  </div>
+
+  <div class="two" id="settings-tab">
+    <div>
+      <h3>数据下载页</h3>
+      <ul>
+        <li><b>顶部一行</b>显示当前账号、保存位置、是否记住登录和接口加速。点“更改设置 ›”到设置页去改。</li>
+        <li><b>功能页签</b>：六种下载各一页，只放这类任务自己的条件，见<a href="#downloads">六种下载</a>。</li>
+        <li><b>任务列表</b>：每个任务一行，按结果整行上色：
+          <span class="pill p-ok">✔ 完成</span> <span class="pill p-run">◐ 下载中</span> <span class="pill p-fail">✘ 失败</span> <span class="pill p-skip">↷ 已存在·跳过</span> <span class="pill p-stop">■ 已停止</span> <span class="pill p-empty">– 无数据</span> <span class="pill p-cancel">· 未执行</span>。
+          双击完成的任务打开文件。</li>
+        <li><b>运行日志</b>平时只显示最新一条，点“运行日志”展开全部：绿色是完成，红色是出错，琥珀色是注意。</li>
+        <li><b>底部</b>：定时下载、打开下载目录、停止、开始下载。</li>
+      </ul>
+      <h3>设置页</h3>
+      <ul>
+        <li><b>账号</b>：可以保存多个账号，在下拉里切换。密码用 Windows 数据保护加密，只有这台电脑的当前用户能解开。</li>
+        <li><b>运行方式</b>：后台运行（不显示浏览器）、记住登录状态、接口加速；“已下载过的整月自动跳过，但最近 N 个月仍重新下载”（平台可能补录）。</li>
+        <li><b>保存位置</b>：保存到哪个文件夹、常用目录、保存方式（见<a href="#folders">文件夹</a>）。</li>
+        <li><b>定时下载</b>、<b>软件</b>（版本、检查更新、打开数据文件夹）。</li>
+      </ul>
+    </div>
+    <figure><img class="shot" src="img/transfer.png" alt="数据下载页的猪只转移页签" loading="lazy" width="1180" height="800"><figcaption>猪只转移页签：所在场、转移年月，按月拆分（示例数据）</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="downloads" class="alt"><div class="wrap">
+  <h2>六种下载</h2>
+  <p class="intro">全程只开一个浏览器、只登录一次。各种任务可以放进同一个任务列表，按顺序跑完；失败的自动重试。</p>
+  <table class="stack">
+    <thead><tr><th>功能</th><th>平台位置</th><th>主要条件</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>母猪综合查询</td><td>养殖生产 › 统计报表</td><td>公司 / 场、日期字段（配种 / 分娩 / 断奶）、日期范围</td><td>含整月的范围自动按月拆开，每月一个文件；某个月仍超过单次导出上限（5 万条）再分段</td></tr>
+      <tr><td>猪只转移</td><td>养殖生产 › 养殖公共</td><td>所在场、转移年月</td><td>逐张导出转移单详情，生成清单和汇总表；中断后可续传</td></tr>
+      <tr><td>母猪档案</td><td>养殖生产 › 个体养殖</td><td>阶段（后备/生产、仔猪/保育/待售）、所在场</td><td>下载当天的快照；表格里追加“场”“阶段类型”列</td></tr>
+      <tr><td>遗传性状查询</td><td>基因组选种 › 性状信息</td><td>性状、测定猪场、结测日期、国标编码</td><td>三项都可留空（= 不限）；编码超过 400 个自动分批再合并</td></tr>
+      <tr><td>育种值查询</td><td>基因组选种 › 育种值</td><td>国标编码（必填）</td><td>每批 400 个，分批后合并</td></tr>
+      <tr><td>系谱查询</td><td>基因组选种 › 系谱信息</td><td>国标编码、场列表、在场 / 离场</td><td>先查“在场”，没找到的再查“离场”，查全后合并</td></tr>
+    </tbody>
+  </table>
+
+  <div class="two block">
+    <div>
+      <h3>母猪综合查询</h3>
+      <ul>
+        <li><b>公司 / 场</b>：可以填多个，用 <code>;</code> 隔开；“编辑场列表…”保存常用的。</li>
+        <li><b>日期字段</b>可多选，每个字段生成一个任务（平台每次只能查一个日期字段）。</li>
+        <li><b>快捷</b>：今天、近7天、本月、上月、本年至今、去年，或按季度、全年。</li>
+        <li><b>已下载的整月自动跳过</b>，但最近 N 个月仍重新下载（在设置页改 N）。这一次想全部重下，勾“这次强制重新下载”。</li>
+      </ul>
+      <h3>猪只转移</h3>
+      <ul>
+        <li>勾“按月拆分”时每个月一个任务、一个文件夹，数据多时更稳。</li>
+        <li>文件名里带转移类型（转入 / 转出），下载后整理时分开合并。</li>
+      </ul>
+    </div>
+    <div>
+      <h3>母猪档案、遗传性状、育种值、系谱</h3>
+      <figure><img class="shot" src="img/genetic.png" alt="遗传性状查询页签：性状、测定猪场、结测日期、国标编码" loading="lazy" width="1180" height="235"><figcaption>遗传性状查询：三项都可留空；国标编码可粘贴或从文件导入</figcaption></figure>
+      <ul style="margin-top:14px">
+        <li><b>母猪档案</b>：两个阶段分别选场；选“（场列表中全部场）”就把场列表里每个场各下载一次。</li>
+        <li><b>育种值、系谱</b>：粘贴国标编码，每行一个；也可以“复制「遗传性状」里的编码”。</li>
+        <li><b>系谱</b>的“在场状态”默认“在场优先，再查离场”，查到的编码不再重复查。</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3 style="margin-top:40px">接口加速</h3>
+  <p>默认打开，可在设置页关掉。母猪综合查询和猪只转移的第一份照常在页面上导出并核对，之后直接调用平台的导出接口，同时导出多个文件，快几倍。拿到的就是平台导出的同一个文件，每个文件都核对表头和条数；任何一份出问题都自动改回页面导出。请求在浏览器页面里发出，登录凭据不离开页面、不写到磁盘。</p>
+</div></section>
+
+<section id="tidy"><div class="wrap">
+  <h2>下载后整理成 R 文件</h2>
+  <p class="intro">每个下载页都有“下载后整理成 R 文件（.rds）”（默认勾选）。下载完，把该功能文件夹里<b>所有同类数据</b>（不只是这次下载的）合并整理，固定文件名、每次覆盖。</p>
+  <div class="flow">
+    <div><b>下载</b>新的月份存进 配种\2026年\12月</div>
+    <div><b>合并</b>配种文件夹里所有月份，重复的只用最新下载的</div>
+    <div><b>清洗</b>按“数据处理”页的参数</div>
+    <div><b>导出</b>母猪综合查询_配种.rds</div>
+  </div>
+  <table class="stack">
+    <thead><tr><th>功能</th><th>输出文件</th><th>重复的数据怎么处理</th></tr></thead>
+    <tbody>
+      <tr><td>母猪综合查询</td><td><code>母猪综合查询_配种.rds</code>、<code>_分娩.rds</code>、<code>_断奶.rds</code>，另有 <code>…_完整合并.rds</code></td><td>同一公司日期重叠的文件，用最新下载的</td></tr>
+      <tr><td>猪只转移</td><td><code>猪只转移_转入.rds</code>、<code>猪只转移_转出.rds</code></td><td>同一张单据用最新下载的</td></tr>
+      <tr><td>母猪档案</td><td><code>母猪档案.rds</code></td><td>每个猪场每个阶段只用最新的一份</td></tr>
+      <tr><td>遗传性状查询</td><td><code>遗传性状_生长性状.rds</code>（按性状分开）</td><td>同一国标编码只保留最新下载的那条</td></tr>
+      <tr><td>育种值查询</td><td><code>育种值_按个体.rds</code></td><td>同上</td></tr>
+      <tr><td>系谱查询</td><td><code>系谱.rds</code></td><td>同上</td></tr>
+    </tbody>
+  </table>
+  <ul style="margin-top:18px">
+    <li>读取和处理的参数（工作表、跳过行数、品种品系规则、导出格式……）都用<a href="#process">“数据处理”页</a>里该功能的设置。在那里改了会马上保存，下次整理就按新参数。</li>
+    <li>每个结果旁边有一份同名的 <code>.log</code>，记着这一组读了哪些文件、处理和导出的情况、表头提醒。</li>
+    <li>没有新下载的数据时沿用上次的结果，不重复整理。定时下载同样会整理。整理出错不影响已下载的文件。</li>
+    <li><b>完整合并</b>：母猪综合查询另导出 <code>…_完整合并.rds</code>，行和处理结果相同，处理过的列之外，原始数据里没选用的列也接在后面，一列不删。</li>
+  </ul>
+  <div class="codebox" style="margin-top:20px">
+    <button class="copy" type="button" data-copy="r-code">复制</button>
+<pre id="r-code">sow   &lt;- readRDS("D:/影子科技数据下载/母猪综合查询/母猪综合查询_配种.rds")
+moves &lt;- readRDS("D:/影子科技数据下载/猪只转移/猪只转移_转出.rds")   <span class="c"># 不需要装包</span></pre>
+  </div>
+</div></section>
+
+<section id="process" class="alt"><div class="wrap">
+  <h2>数据处理</h2>
+  <div class="two wide">
+    <div>
+      <p>“数据处理”页就是原来的 <a href="https://github.com/tony2015116/fpf-data-processor">FPF 数据处理工具</a>：手动选文件或文件夹，读取、合并、清洗，导出 <code>.rds</code> 或 <code>.csv</code>。处理结果和 R 版逐格比对过。</p>
+      <ul>
+        <li><b>母猪综合查询、猪只转移、母猪档案</b>：添加文件或文件夹，设读取参数（跳过行数、标题行数为 <code>auto</code> 时自动识别；工作表 <code>1</code> = 第一个，<code>全部</code> = 所有），选输出文件，点“开始处理”。</li>
+        <li><b>猪只转移</b>默认按转入 / 转出分别导出，输出名后加 <code>_转入</code>、<code>_转出</code>。</li>
+        <li><b>遗传性状、育种值、系谱</b>：只合并，按列名对齐，可选“同一个体只保留最新下载的记录（按国标编码去重）”。</li>
+        <li><b>品种品系判定</b>：编辑品种、品系编码、中文名称、品系组合规则，下方可以输入编号测试，保存后在其他页签选“自定义”使用。</li>
+        <li><b>列名对照</b>：见下一节。</li>
+      </ul>
+      <p>这里的设置也是“下载后整理”用的参数，改了马上保存。第一次打开这一页时加载需要几秒。</p>
+    </div>
+    <figure><img class="shot" src="img/process.png" alt="数据处理页的母猪综合查询页签：数据文件、读取与处理参数、导出" loading="lazy" width="1180" height="800"><figcaption>数据处理页：1. 数据文件 → 2. 读取与处理参数 → 3. 导出</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="headers"><div class="wrap">
+  <h2>平台表头变了怎么办</h2>
+  <p class="intro">平台导出的表头偶尔会变：多几列、括号全角半角不同、列名加了单位、换了顺序、改了名字。程序按列名对齐，不按位置。</p>
+  <div class="two wide">
+    <div>
+      <ul>
+        <li><b>自动认作同一列</b>：全角或半角括号、空格、“（kg）”“(头)”这类单位都不影响。</li>
+        <li><b>改了名字</b>：在“数据处理 › 列名对照”里把新列名对到标准列名上，例如“分娩信息_活仔数”对到“分娩信息_活仔”。常见的几种已经自带。对照对<b>所有数据</b>都有效，数据处理页和下载后整理都按这张表对列。</li>
+        <li><b>疑似改名</b>：很像但没有对照的列不会自动合并，会提醒你确认。</li>
+        <li><b>单位不同</b>：数值列按参照文件的单位换算并记录。</li>
+        <li><b>缺列</b>：必需列（猪场、国标编码、品种、品系、出生日期、配种 / 分娩 / 断奶日期）缺了就停下，并列出相似的列；其他列缺了填空值并提醒。</li>
+        <li><b>类型不同</b>：同一列有的月份是数字、有的是文字时，统一按文字合并，日志里会提示，数据不丢。</li>
+      </ul>
+      <h3>提醒和记录</h3>
+      <ul>
+        <li>合并几个月的文件时，以最后一个（通常是最新月份）为参照；和上次处理时的表头不同也会提醒。下载后整理发现变化会弹窗，定时下载只写日志。</li>
+        <li><code>…_列变化记录.csv</code>：具体改了哪些列。</li>
+        <li><code>…_文件核对.csv</code>：每个文件一行，写明列数、和参照文件相比、和上次相比有什么不同，读不了的也列出来，有问题的排在最前面。表头都一致时不生成。原文件不会被改动。</li>
+      </ul>
+    </div>
+    <figure><img class="shot" src="img/alias.png" alt="列名对照页签：标准列名和也认作这一列的列表" loading="lazy" width="1180" height="800"><figcaption>列名对照：灰色是自带的对照，自己加的保存在本机</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="folders" class="alt"><div class="wrap two wide">
+  <div>
+    <h2>文件夹</h2>
+    <p>在设置页选一个<b>保存到</b>的文件夹。“保存方式”有三种：</p>
+    <ul>
+      <li><b>按功能 + 年 / 月分文件夹</b>（默认）：如右图。</li>
+      <li><b>只按功能分文件夹</b>：不建年 / 月子文件夹。</li>
+      <li><b>直接保存到所选文件夹</b>：临时下载几个文件时用，不建任何子文件夹。</li>
+    </ul>
+    <ul>
+      <li>下载的文件按条件命名，如 <code>母猪综合查询_公司_配种日期_2025-04-01~2025-04-30_8474条.xlsx</code>。</li>
+      <li>不足一个月的范围（今天、近 7 天、本月至今）直接放在配种 / 分娩 / 断奶文件夹下。</li>
+      <li>母猪档案是下载当天的快照，直接放在母猪档案文件夹里。遗传性状按性状再分一层。</li>
+      <li>每种下载有一份“×× 下载记录.csv”，记录条件、条数和文件名。</li>
+    </ul>
+  </div>
+  <pre>D:\影子科技数据下载\                      <span class="c">← 保存到</span>
+├─ 母猪综合查询\
+│  ├─ 配种\2025年\04月\
+│  │    母猪综合查询_…_配种日期_2025-04-01~2025-04-30_8474条.xlsx
+│  ├─ 分娩\…   断奶\…
+│  ├─ 母猪综合查询_配种.rds                 <span class="c">← 下载后整理的结果</span>
+│  ├─ 母猪综合查询_配种_完整合并.rds
+│  ├─ 母猪综合查询_配种.log
+│  └─ 母猪综合查询下载记录.csv
+├─ 猪只转移\
+│  ├─ 2025年\01月\猪只转移_金沙一场_202501\…
+│  ├─ 猪只转移_转入.rds   猪只转移_转出.rds
+├─ 母猪档案\
+│  └─ 母猪档案.rds
+└─ 遗传性状查询\生长性状\2026年\11月\…</pre>
+</div></section>
+
+<section id="schedule"><div class="wrap">
+  <h2>定时下载</h2>
+  <p class="intro">把常用的下载存成计划，每天、每周或每月自动运行。点底部的“定时下载”或设置页的“修改定时下载…”。</p>
+  <div class="two">
+    <div>
+      <ol>
+        <li>先在数据下载页把要定时的任务加进任务列表（如母猪综合查询的配种日期、猪只转移的某个场）。</li>
+        <li>打开“定时下载”，选<b>运行方式</b>：
+          <ul>
+            <li>程序开着时到点自动运行；</li>
+            <li>Windows 计划任务（程序关着也能运行，到点时电脑需要开机并已登录）。</li>
+          </ul>
+        </li>
+        <li>选<b>时间</b>：每天、每周几或每月几日（1–28 日），时刻如 <code>07:30</code>。</li>
+        <li>选<b>日期范围</b>：昨天、近7天（截至昨天）、本月（截至昨天）、上周、上月、上季度、今年（截至昨天）。窗口里会显示“今天运行的话”是哪几天。</li>
+        <li>选用哪个<b>账号</b>，保存。任务列表里的任务会存成模板，每次运行按日期范围重新生成。</li>
+      </ol>
+    </div>
+    <div>
+      <ul>
+        <li>定时下载同样会跳过已下载的整月、下载后整理成 R 文件。</li>
+        <li>到点时程序在忙或刚打开，6 小时内补跑，超过就等下一次。</li>
+        <li>定时运行需要记住的登录：第一次请在窗口里登录一次并勾选“记住登录状态”。</li>
+        <li>表头变化在定时下载时只写日志，不弹窗。</li>
+      </ul>
+      <div class="note">设置页“定时下载”一栏显示当前计划和下次运行时间。</div>
+    </div>
+  </div>
+</div></section>
+
+<section id="cli" class="alt"><div class="wrap">
+  <h2>命令行</h2>
+  <p class="intro">批处理或计划任务使用：载入任务后自动开始，加 <code>--headless</code> 为后台运行。</p>
+  <div class="codebox">
+    <button class="copy" type="button" data-copy="cli-code">复制</button>
+<pre id="cli-code">影子科技数据下载器.exe --report "配种日期,2026-10-01,2026-10-08"
+影子科技数据下载器.exe --transfer "信宜场,2026-06,2026-07"
+影子科技数据下载器.exe --sow "龙马一场,1;龙马一场,2"          <span class="c"># 1=后备/生产 2=仔猪/保育/待售</span>
+影子科技数据下载器.exe --genetic "某测定猪场,2026-08,2026-09" --genetic-codes 国标编码.txt
+影子科技数据下载器.exe --ebv-codes 国标编码.txt
+影子科技数据下载器.exe --ped-codes 国标编码.txt --ped-farms "龙马一场;龙马二场" --ped-status 在场
+影子科技数据下载器.exe --run-schedule                           <span class="c"># 按保存的定时计划运行一次</span>
+
+<span class="c"># 只整理数据（不下载）</span>
+影子科技数据下载器.exe --cli D:\数据\猪只转移 --task transfer -o D:\结果\猪只转移.rds
+影子科技数据下载器.exe --judge S332 托美 SYX32                 <span class="c"># 品种品系判定</span>
+影子科技数据下载器.exe --fpf-help                               <span class="c"># 数据处理的全部参数</span></pre>
+  </div>
+  <p style="margin-top:14px">数据处理的 <code>--task</code> 可选 <code>sow</code>、<code>transfer</code>、<code>archive</code>、<code>genetic</code>、<code>ebv</code>、<code>pedigree</code>；猪只转移按转入 / 转出分开用 <code>--split-type</code>，不导出完整合并数据加 <code>--no-full</code>。</p>
+</div></section>
+
+<section id="settings"><div class="wrap">
+  <h2>设置保存在哪里</h2>
+  <p class="intro">安装版放在 <b>数据文件夹</b> <code>%LOCALAPPDATA%\影子科技数据下载器</code>，和安装目录分开。点运行日志旁或设置页的“打开数据文件夹”可以直接打开。</p>
+  <table class="stack">
+    <thead><tr><th>文件 / 文件夹</th><th>内容</th></tr></thead>
+    <tbody>
+      <tr><td>影子科技下载器设置.json</td><td>界面上的设置、保存的账号（密码加密）、任务列表、定时计划</td></tr>
+      <tr><td>browser_profile</td><td>浏览器登录缓存（记住登录状态）</td></tr>
+      <tr><td>影子科技下载器.log</td><td>运行日志</td></tr>
+      <tr><td>debug</td><td>出错时的截图和页面源码，便于排查</td></tr>
+      <tr><td>性能记录.csv</td><td>每个步骤的用时，用来找出慢在哪里</td></tr>
+      <tr><td>接口记录.jsonl</td><td>页面网络请求的地址、用时和结构（只有字段名和类型），不含账号、密码和数据内容</td></tr>
+      <tr><td>更新记录.log</td><td>检查更新、小更新的记录</td></tr>
+    </tbody>
+  </table>
+  <p style="margin-top:14px">数据处理的设置和自定义规则与独立版 FPF 工具共用：<code>%USERPROFILE%\.fpf_tool.json</code>、<code>.fpf_breed_rules.json</code>；列名对照在 <code>.fpf_column_alias.json</code>。</p>
+  <div class="note warn">设置文件和 <code>browser_profile</code> 里有账号信息，发给别人排查问题时请删掉。</div>
+</div></section>
+
+<section id="faq" class="alt"><div class="wrap">
+  <h2>常见问题</h2>
+  <details><summary>第一次登录要输验证码？</summary>
+    <p>第一次先不要勾“后台运行”，在弹出的浏览器里手动完成验证码，并在设置页勾“记住登录状态”。之后通常免登录，可以后台运行和定时下载。</p></details>
+  <details><summary>浏览器或 Windows 提示“不安全 / 病毒”？</summary>
+    <p>程序没有代码签名证书，新版本刚发布时会被当作“不常见的程序”拦一下，这不代表文件有问题（代码公开在 GitHub，由 GitHub Actions 自动打包）。Edge 下载栏点“…”→“保留”→“仍然保留”；Windows Defender 删除了文件，在“病毒和威胁防护 › 保护历史记录”里选“允许”。实在下载不了，就下 zip 版。</p></details>
+  <details><summary>想把已经下载过的月份重新下载？</summary>
+    <p>在该页勾“这次强制重新下载”再添加任务。只想多刷新最近几个月，在设置页把“最近 N 个月仍重新下载”调大。</p></details>
+  <details><summary>日志里出现“接口导出出错，这一段改用页面导出”？</summary>
+    <p>接口导出的文件有问题时，程序先重下一次，仍不行就改用页面导出，这一段照样下载完整，只是慢一些。不需要处理。</p></details>
+  <details><summary>弹窗说“表头有变化”？</summary>
+    <p>平台导出的列变了。打开结果旁的 <code>…_文件核对.csv</code> 看是哪些文件、<code>…_列变化记录.csv</code> 看改了哪些列。确认是同一列改了名字，就在“数据处理 › 列名对照”里加一条，再整理一次。见<a href="#headers">表头变化</a>。</p></details>
+  <details><summary>定时下载到点没有运行？</summary>
+    <p>选“程序开着时到点自动运行”时程序要开着；选“Windows 计划任务”时电脑要开机并已登录。看运行日志和数据文件夹里的 <code>影子科技下载器.log</code>；定时运行需要记住的登录，失效时请在窗口里登录一次。</p></details>
+  <details><summary>卸载重装后账号还在吗？</summary>
+    <p>在。账号、记住的登录、任务列表、定时计划都在数据文件夹里，和程序分开放。</p></details>
+  <details><summary>能不能不显示浏览器窗口？</summary>
+    <p>可以，在设置页勾“后台运行（不显示浏览器）”。第一次登录前建议先不勾。</p></details>
+  <details><summary>R 里怎么读？</summary>
+    <p><code>readRDS("路径/母猪综合查询_配种.rds")</code>，不需要装包，列类型原样保留。选了 csv 格式时用 <code>read.csv</code> 或 <code>data.table::fread</code>。</p></details>
+</div></section>
+
+<footer><div class="wrap">
+  <span>影子科技数据下载器（yingzi-downloader）· 个人编写的自动化工具，与影子科技官方无关</span>
+  <span><a href="https://github.com/tony2015116/yingzi-downloader">GitHub</a> · <a href="https://github.com/tony2015116/yingzi-downloader/releases">下载</a> · <a href="https://github.com/tony2015116/yingzi-downloader/issues">反馈问题</a></span>
+</div></footer>
+
+<script>
+for (const b of document.querySelectorAll('button.copy')) {
+  b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).innerText); b.textContent = '已复制'; }
+    catch (e) { b.textContent = '请手动选择复制'; }
+    setTimeout(() => b.textContent = '复制', 1800);
+  });
+}
+</script>
+</body>
+</html>
