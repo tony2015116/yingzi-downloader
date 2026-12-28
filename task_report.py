@@ -1070,6 +1070,7 @@ def plan(tasks):
     API["plan"] = [t for t in tasks if isinstance(t, dict)]
     API["pending"].clear()
     API["off"].clear()
+    API["tpl"].clear()          # 每次运行都是新开的浏览器，上一次记下的导出方式在新页面里用不了
 
 
 def _tkey(group):
@@ -1174,6 +1175,7 @@ def _submit(driver, tpl, groups):
                                               for g in groups], CONFIG["API_CONCURRENCY"], 120)
     if res is None:
         return False
+    names = [g["name"] for g in groups]
     go = []
     for g, r in zip(groups, res):
         data = (r.get("json") or {}).get("data") if isinstance(r.get("json"), dict) else None
@@ -1194,6 +1196,8 @@ def _submit(driver, tpl, groups):
         res = core.api_fetch(driver, tpl["exp"], [{"url": tpl["exp_u"], "json": True, "body": _swap_dates(tpl["exp_b"], tpl, g)}
                                                   for g in go], CONFIG["API_CONCURRENCY"], 120)
         if res is None:
+            for n in names:                  # 条数查了但没建成导出任务：不留半成品，轮到时重新提交
+                API["pending"].pop(n, None)
             return False
         for g, r in zip(go, res):
             data = (r.get("json") or {}).get("data") if isinstance(r.get("json"), dict) else None
@@ -1225,6 +1229,9 @@ def api_iteration(driver, group):
         return None
     t_start = time.time()
     ensure_report_frame(driver)
+    for n, q in list(API["pending"].items()):  # 有条数却没有导出编号的记录（提交中途出过错）：作废，重新提交
+        if q.get("total") and not q.get("id"):
+            API["pending"].pop(n, None)
     need = [] if group["name"] in API["pending"] else [group]
     need += [g for g in _later(group, key) if g["name"] not in API["pending"]][:max(0, CONFIG["API_CONCURRENCY"] - 1)]
     if need and not _submit(driver, tpl, need):
@@ -1240,6 +1247,9 @@ def api_iteration(driver, group):
     log(f"---- 开始下载组: {group['name']}（接口导出，平台条数 {p.get('total')}）----")
     if p.get("total") == 0:
         return None                      # 没有数据：交给页面流程按原来的方式处理
+    if not p.get("id"):
+        log("  接口模式：这一段没有拿到导出编号，改用页面导出")
+        return None
     url = None
     t_poll = time.time()
     while time.time() - t_poll < CONFIG["DOWNLOAD_TIMEOUT"]:

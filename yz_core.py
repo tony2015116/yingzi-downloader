@@ -67,6 +67,8 @@ CONFIG = {
     "EXTRA_DOWNLOAD_DIRS": [os.path.expanduser("~/Downloads")],
     "DEBUG_DIR": "",                   # 出错截图目录（留空 = 程序目录下 debug）
     "KEEP_LOGIN": True,                # 记住登录状态
+    "KEEP_LOGIN_WAIT": 6,              # 打开上次的首页后等菜单出现的秒数（有效时通常 2～3 秒）
+    "KEEP_LOGIN_RETRY_WAIT": 10,       # 没出现就刷新一次，再等这么多秒
     "PROFILE_DIR": "",                 # 留空 = 程序目录下 browser_profile
     "LOGIN_ATTEMPTS": 3,
     "CAPTCHA_WAIT": 180,
@@ -1519,9 +1521,20 @@ def login(driver, username, password):
             log("尝试使用已保存的登录状态 ...")
             open_url(driver, home)
             t0 = time.time()
-            # 已进入系统 → 跳过登录；跳回了登录页 → 立刻在这一页登录（不再等满 12 秒、也不再重开登录页）
-            state = wait_until(lambda: "home" if _at_home(driver)
-                               else ("form" if _login_form_visible(driver) else None), 12)
+            # 已进入系统 → 跳过登录；跳回了登录页 → 立刻在这一页登录（不再等满、也不再重开登录页）
+            probe = lambda: "home" if _at_home(driver) else ("form" if _login_form_visible(driver) else None)
+            state = wait_until(probe, CONFIG["KEEP_LOGIN_WAIT"])
+            if state is None:
+                # 实际运行中：有效时 2～3 秒就能看到菜单；偶尔页面卡在首页不出菜单（登录其实没失效），
+                # 这时刷新一次通常就好，比重新登录省 20～30 秒，也少触发验证码
+                log("首页几秒内没有出现菜单，刷新一次再看 ...")
+                try:
+                    driver.refresh()
+                except WebDriverException as e:
+                    _raise_if_dead(e)
+                state = wait_until(probe, CONFIG["KEEP_LOGIN_RETRY_WAIT"])
+                if state == "home":
+                    log("刷新后已进入系统")
             perf("检查保存的登录状态", time.time() - t0, state or "超时")
             if state == "home":
                 log("登录状态有效，跳过登录")
@@ -1533,8 +1546,10 @@ def login(driver, username, password):
                 where = (where.path + ("#" + where.fragment.split("?")[0] if where.fragment else ""))[:80]
             except Exception:
                 where = "?"
-            log("登录状态已失效（" + ("跳回了登录页" if state == "form" else f"12 秒内没有进入系统，停在 {where}")
-                + "），重新登录")
+            log("登录状态已失效（" + ("跳回了登录页" if state == "form"
+                                      else f"刷新后仍没有进入系统，停在 {where}") + "），重新登录")
+            if state is None:
+                save_debug(driver, "保持登录_停在首页")
             left = _js(driver, JS_AUTH_NAMES, default=None) or {}
             ck = _cdp_cookies(driver)
             ck = [c.get("name") for c in (ck or []) if KEEP_COOKIE_DOMAIN in (c.get("domain") or "")]
