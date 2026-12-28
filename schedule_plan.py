@@ -101,6 +101,31 @@ def is_full_month(a, b):
     return a.day == 1 and a.year == b.year and a.month == b.month and b == _month_last(b.year, b.month)
 
 
+LAYOUT_LABELS = {"auto": "自动", "month": "按月", "quarter": "按季度", "year": "按年"}
+
+
+def auto_layout(a, b):
+    """「分文件夹：自动」按选的日期范围决定文件夹层级：
+       从 1 月 1 日开始、到 4 月或更晚（去年、全年、本年至今……） → year  2026年
+       正好一个完整季度                                          → quarter 2026年/第N季度
+       其他（单月、本月、近 7 天、手填的范围……）                  → month  2026年/06月（和以前一样）"""
+    if a.month == 1 and a.day == 1 and (b.year > a.year or b.month >= 4):
+        return "year"
+    q = (a.month - 1) // 3
+    if a.day == 1 and a.month == q * 3 + 1 and b.year == a.year and b == _month_last(a.year, q * 3 + 3):
+        return "quarter"
+    return "month"
+
+
+def resolve_layout(choice, a, b):
+    return auto_layout(a, b) if choice in (None, "", "auto") else choice
+
+
+def is_full_quarter(a, b):
+    return (a.day == 1 and a.month % 3 == 1 and b.year == a.year and b.month == a.month + 2
+            and b == _month_last(b.year, b.month))
+
+
 def month_pieces(a, b):
     """母猪综合查询的日期拆分：范围里包含完整的月，就按自然月拆开（整月一段，月初 / 月末不足一个月的部分各成一段）；
     不包含任何完整月（今天、近 7 天、本月至今、跨月的几天……）则不拆，原样一段。"""
@@ -164,9 +189,11 @@ def describe(sched):
 
 def template_desc(t):
     if t["kind"] == "report":
-        return f"母猪综合查询 · {t.get('org') or '当前公司'} · {t['field']}"
+        return (f"母猪综合查询 · {t.get('org') or '当前公司'} · {t['field']}"
+                f"（分文件夹：{LAYOUT_LABELS.get(t.get('layout') or 'auto', '自动')}）")
     if t["kind"] == "transfer":
-        return f"猪只转移 · {t['farm']}" + ("（按月拆分）" if t.get("split") else "")
+        return (f"猪只转移 · {t['farm']}" + ("（按月拆分" if t.get("split") else "（")
+                + ("，" if t.get("split") else "") + f"分文件夹：{LAYOUT_LABELS.get(t.get('layout') or 'auto', '自动')}）")
     if t["kind"] == "genetic":
         n = len(t.get("codes") or [])
         return (f"遗传性状查询 · {t.get('trait') or '生长性状'} · {t.get('farm') or '全部场'}"
@@ -187,12 +214,16 @@ def expand(templates, rule, today=None):
     out = []
     for t in templates:
         if t["kind"] == "report":
-            for x, y in month_pieces(a, b):          # 含完整月的范围（上月以外的季度、本年至今……）按月拆开
-                out.append(("report", {"org": t.get("org", ""), "field": t["field"],
-                                       "start": x.isoformat(), "end": y.isoformat()}))
+            # 整段日期原样给出：怎么拆（逐月 / 整季度）要看以前下载过什么，由界面按「分文件夹」的设置拆开
+            out.append(("report", {"org": t.get("org", ""), "field": t["field"],
+                                   "start": a.isoformat(), "end": b.isoformat(),
+                                   "layout": resolve_layout(t.get("layout"), a, b),
+                                   "whole_quarter": bool(t.get("whole_quarter", True))}))
         elif t["kind"] == "transfer":
+            lay = resolve_layout(t.get("layout"), a, b)
             for x, y in (split_months(a, b) if t.get("split") else [(a, b)]):
-                out.append(("transfer", {"farm": t["farm"], "start": x.isoformat(), "end": y.isoformat()}))
+                out.append(("transfer", {"farm": t["farm"], "start": x.isoformat(), "end": y.isoformat(),
+                                         "layout": lay}))
         elif t["kind"] == "sow":
             out.append(("sow", {"farm": t["farm"], "stage": t["stage"]}))
         elif t["kind"] == "ebv":

@@ -1870,11 +1870,23 @@ def _to_date(v):
     return datetime.date(nums[0], nums[1], nums[2]) if len(nums) >= 3 else None
 
 
-def period_folder(base, start=None, end=None):
-    """按日期范围决定保存位置：
-       同一个月（含整月、月内几天）→ base/2026年/06月
-       同一年跨月（季度、全年……）  → base/2026年
-       跨年                        → base/2025-2026年
+LAYOUTS = ("month", "quarter", "year")          # 分文件夹：按月 / 按季度 / 按年
+
+
+def quarter_of(d):
+    return (d.month - 1) // 3 + 1
+
+
+def quarter_folder(y, q):
+    return os.path.join(f"{y}年", f"第{q}季度")
+
+
+def period_folder(base, start=None, end=None, layout="month"):
+    """按日期范围决定保存位置（layout = 分文件夹：month 按月 / quarter 按季度 / year 按年）：
+       同一个月      → 按月 base/2026年/06月；按季度 base/2026年/第2季度；按年 base/2026年
+       同一季度跨月  → 按季度 base/2026年/第2季度；其余 base/2026年
+       同一年跨季度  → base/2026年
+       跨年          → base/2025-2026年
        关闭 DATE_FOLDERS 或没有日期时返回 base。"""
     if CONFIG.get("FLAT") or not CONFIG.get("DATE_FOLDERS", True):
         return base
@@ -1888,7 +1900,9 @@ def period_folder(base, start=None, end=None):
         a, b = b, a
     if a.year != b.year:
         return os.path.join(base, f"{a.year}-{b.year}年")
-    if a.month != b.month:
+    if layout == "quarter" and quarter_of(a) == quarter_of(b):
+        return os.path.join(base, quarter_folder(a.year, quarter_of(a)))
+    if a.month != b.month or layout == "year":
         return os.path.join(base, f"{a.year}年")
     return os.path.join(base, f"{a.year}年", f"{a.month:02d}月")
 
