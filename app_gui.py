@@ -149,33 +149,76 @@ def _seg_dist(px_, py_, ax, ay, bx, by):
     return ((px_ - ax - t * dx) ** 2 + (py_ - ay - t * dy) ** 2) ** 0.5
 
 
-def rounded_image(img, w, h, r, fill, border, bw=1.0, edge="#FFFFFF", bottom=None):
-    """在 PhotoImage 上画圆角矩形（按钮、输入框、页签的底图，配合 ttk 图片元素九宫格拉伸）。
-    圆角外面的像素设成透明，放在白色卡片或灰色窗口上都不会露出方角；边缘半透明的像素按 edge 颜色混合。
-    bottom=(颜色, 粗细)：底部画一条横线（页签选中时的绿色下划线）。"""
+def _png_rgba(w, h, pixels):
+    """把 RGBA 像素（每行一个 bytes）编码成 PNG（base64），给 PhotoImage 用：Tk 8.6 读 PNG 时保留半透明。"""
+    import base64, struct, zlib
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + row for row in pixels)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+    return base64.b64encode(png).decode("ascii")
+
+
+def rounded_image(img, w, h, r, fill, border, bw=1.0, edge=None, bottom=None):
+    """在 PhotoImage 上画圆角矩形（按钮、输入框、胶囊的底图，配合 ttk 图片元素九宫格拉伸）。
+    edge=所在底色：圆角外面直接涂成这个颜色、边缘按它做抗锯齿，整张图不透明——重绘最快
+    （带半透明像素的图每次重绘都要和底下混合，界面会明显变慢）。edge=None 时圆角外面透明。
+    bottom=(颜色, 粗细)：底部画一条横线。"""
+    def rgb(c):
+        return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+    f, b = rgb(fill), rgb(border)
     rows = []
-    transparent = []
     for yy in range(h):
-        row = []
+        row = bytearray()
         for xx in range(w):
             cx, cy = xx + 0.5, yy + 0.5
             qx, qy = abs(cx - w / 2) - (w / 2 - r), abs(cy - h / 2) - (h / 2 - r)
             out = (max(qx, 0) ** 2 + max(qy, 0) ** 2) ** 0.5 + min(max(qx, qy), 0) - r if r > 0 else \
                 max(abs(cx - w / 2) - w / 2, abs(cy - h / 2) - h / 2)
             inside = max(0.0, min(1.0, 0.5 - out))
-            if inside <= 0.02:
-                row.append(edge)
-                transparent.append((xx, yy))
-                continue
-            col = _mix(fill, border, max(0.0, min(1.0, out + bw + 0.5))) if bw > 0 else fill
+            k = max(0.0, min(1.0, out + bw + 0.5)) if bw > 0 else 0.0
+            col = tuple(round(p + (q - p) * k) for p, q in zip(f, b))
             if bottom and yy >= h - bottom[1]:
-                col = bottom[0]
-            row.append(_mix(edge, col, inside) if inside < 1 else col)
+                col = rgb(bottom[0])
+            if edge:
+                e = rgb(edge)
+                row += bytes(round(p + (q - p) * inside) for p, q in zip(e, col)) + b"\xff"
+            else:
+                row += bytes(col) + bytes((round(255 * inside),))
+        rows.append(bytes(row))
+    img.configure(data=_png_rgba(w, h, rows), format="png", width=w, height=h)
+
+
+def card_image(img, r, sh, fill, border, bg):
+    """卡片底图：圆角白底 + 细边框 + 下方淡淡的阴影，四周 sh 像素留给阴影。
+    整张图不透明（阴影直接和窗口灰底 bg 混好），Windows 上重绘也快。"""
+    s = 2 * (r + sh) + 8
+    rows = []
+    for yy in range(s):
+        row = []
+        for xx in range(s):
+            cx, cy = xx + 0.5, yy + 0.5
+
+            def dist(ox, oy):        # 到（偏移后的）圆角矩形边界的距离，里面为负
+                qx = abs(cx - ox - s / 2) - (s / 2 - sh - r)
+                qy = abs(cy - oy - s / 2) - (s / 2 - sh - r)
+                return (max(qx, 0) ** 2 + max(qy, 0) ** 2) ** 0.5 + min(max(qx, qy), 0) - r
+            out = dist(0, 0)
+            # 阴影：向下偏 1 像素，往外慢慢变淡
+            d = dist(0, max(1, sh // 3))
+            a = 0.10 * max(0.0, 1 - max(d, 0) / sh) ** 2 if sh else 0.0
+            col = _mix(bg, "#1F2A24", round(a, 3))
+            inside = max(0.0, min(1.0, 0.5 - out))
+            if inside > 0:
+                face = _mix(fill, border, round(max(0.0, min(1.0, out + 1.5)), 2))
+                col = _mix(col, face, round(inside, 2)) if inside < 1 else face
+            row.append(col)
         rows.append("{" + " ".join(row) + "}")
-    img.configure(width=w, height=h)
+    img.configure(width=s, height=s)
     img.put(" ".join(rows), to=(0, 0))
-    for xx, yy in transparent:
-        img.transparency_set(xx, yy, True)
+    return s
 
 
 def nine_expand(master, small, b, w, h):
@@ -189,7 +232,8 @@ def nine_expand(master, small, b, w, h):
     for sx0, sx1, dx0, dx1 in xs:
         for sy0, sy1, dy0, dy1 in ys:
             if sx1 > sx0 and sy1 > sy0 and dx1 > dx0 and dy1 > dy0:
-                big.tk.call(big, "copy", small, "-from", sx0, sy0, sx1, sy1, "-to", dx0, dy0, dx1, dy1)
+                big.tk.call(big, "copy", small, "-from", sx0, sy0, sx1, sy1, "-to", dx0, dy0, dx1, dy1,
+                            "-compositingrule", "set")
     return big
 
 
@@ -630,15 +674,18 @@ class App:
         if getattr(self, "_round_done", False):
             return
         self._round = {}
-        r = max(4, round(self.px(6)))
-        size = 2 * r + 6
-        big_w, big_h = 2 * (r + 1) + 160, 2 * (r + 1) + 40                     # 一般按钮、输入框一块就贴满
-        for name, states in self.ROUND_SETS.items():
+        r0 = max(5, round(self.px(8)))                                          # 按钮、输入框的圆角
+        # 底图不透明、四角涂成所在底色，所以放在灰底上的按钮要另做一套（名字带 _w）
+        sets = [(n, st, C["seg"] if n in ("seg", "segon") else C["page"]) for n, st in self.ROUND_SETS.items()]
+        sets += [(n + "_w", self.ROUND_SETS[n], C["window"]) for n in ("btn", "accent", "danger")]
+        for name, states, edge in sets:
+            r = max(4, round(self.px(6))) if name in ("seg", "segon") else r0
+            size = 2 * r + 6
+            big_w, big_h = 2 * (r + 1) + 160, 2 * (r + 1) + 40                 # 一般按钮、输入框一块就贴满
             imgs = []
             for fill, border in states:
                 im = tk.PhotoImage(master=self.root)
-                rounded_image(im, size, size, r, fill, border, bw=0 if fill == border else 1.0,
-                              edge=C["page"] if name not in ("seg", "segon") else C["seg"])
+                rounded_image(im, size, size, r, fill, border, bw=0 if fill == border else 1.0, edge=edge)
                 imgs.append(nine_expand(self.root, im, r + 1, big_w, big_h))     # 放大，重绘时少贴几块
             self._round[name] = imgs
             normal, hover, pressed, disabled = imgs
@@ -650,6 +697,54 @@ class App:
                                      width=size, height=size)        # 按小图算控件尺寸，不被放大的底图撑大
             except tk.TclError:
                 pass
+        # 卡片：大圆角 + 阴影（不透明）
+        cr, sh = max(8, round(self.px(12))), max(3, round(self.px(5)))
+        small = tk.PhotoImage(master=self.root)
+        cs = card_image(small, cr, sh, C["page"], C["card_border"], C["window"])
+        cb = cr + sh + 1
+        self._round["card"] = [nine_expand(self.root, small, cb, 2 * cb + 400, 2 * cb + 200)]
+        self.card_pad = (sh + max(3, round(cr * 0.35)), max(2, sh // 3) + max(3, round(cr * 0.35)) - 1,
+                         sh + max(3, round(cr * 0.35)), sh + max(2, sh // 3) + max(3, round(cr * 0.35)))
+        try:
+            style.element_create("Yz.card.bg", "image", self._round["card"][0], border=cb, sticky="nsew",
+                                 width=cs, height=cs)
+        except tk.TclError:
+            pass
+        style.layout("Card.TFrame", [("Yz.card.bg", {"sticky": "nswe"})])
+        # 胶囊：任务数小标签、页头状态、分段切换的底（圆角 = 高度一半）
+        try:
+            line = tkfont.Font(root=self.root, font=self.F(8)).metrics("linespace")
+        except Exception:
+            line = round(self.px(14))
+        py = max(1, round(self.px(2)))
+        pr = (line + 2 * py + 1) // 2                                   # 半径 = 胶囊高度的一半
+        self._pill_pad = (2, py - pr)                                   # 九宫格边框已占 pr，文字往回收
+        pills = {"Pill": ("#EEF1EF", C["page"]), "PillOk": ("#E8F5EC", C["page"]),
+                 "PillSkip": ("#E8F2F6", C["page"]), "PillFail": ("#FDE8E7", C["page"]),
+                 "PillRun": ("#FFF4D6", C["page"]), "HeadChip": (C["accent_soft"], C["page"])}
+        for name, (fill, edge) in pills.items():
+            im = tk.PhotoImage(master=self.root)
+            rounded_image(im, 2 * pr + 4, 2 * pr + 1, pr, fill, fill, bw=0, edge=edge)
+            big = nine_expand(self.root, im, pr + 1, 2 * pr + 80, 2 * pr + 1)
+            self._round["pill_" + name] = [big]
+            try:
+                style.element_create(f"Yz.pill{name}.bg", "image", big, border=(pr + 1, pr, pr + 1, pr),
+                                     sticky="nsew", width=2 * pr + 4, height=2 * pr + 1)
+            except tk.TclError:
+                pass
+            style.layout(f"{name}.TLabel", [(f"Yz.pill{name}.bg", {"sticky": "nswe", "children": [
+                ("Label.padding", {"sticky": "nswe", "children": [("Label.label", {"sticky": "nswe"})]})]})])
+        sr = max(6, round(self.px(9)))
+        im = tk.PhotoImage(master=self.root)
+        rounded_image(im, 2 * sr + 6, 2 * sr + 6, sr, C["seg"], C["seg"], bw=0, edge=C["page"])
+        self._round["segbox"] = [nine_expand(self.root, im, sr + 1, 2 * sr + 300, 2 * sr + 40)]
+        try:
+            style.element_create("Yz.segbox.bg", "image", self._round["segbox"][0], border=sr + 1, sticky="nsew",
+                                 width=2 * sr + 6, height=2 * sr + 6)
+        except tk.TclError:
+            pass
+        style.layout("Seg.TFrame", [("Yz.segbox.bg", {"sticky": "nswe", "children": [
+            ("Frame.padding", {"sticky": "nswe"})]})])
         # 下划线页签：普通是白底，选中时底部一条绿色粗线
         tab_n, tab_s, tab_h = (tk.PhotoImage(master=self.root) for _ in range(3))
         th = max(3, round(self.px(3)))
@@ -672,7 +767,9 @@ class App:
                 ("Button.padding", {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]})]})]
         for st, el in (("TButton", "btn"), ("Accent.TButton", "accent"), ("Big.Accent.TButton", "accent"),
                        ("Dark.TButton", "dark"), ("Danger.TButton", "danger"), ("Chip.TButton", "chip"),
-                       ("ChipOn.TButton", "chipon"), ("Seg.TButton", "seg"), ("SegOn.TButton", "segon")):
+                       ("ChipOn.TButton", "chipon"), ("Seg.TButton", "seg"), ("SegOn.TButton", "segon"),
+                       ("Win.TButton", "btn_w"), ("Win.Danger.TButton", "danger_w"),
+                       ("Win.Big.Accent.TButton", "accent_w")):
             style.layout(st, btn(el))
         style.layout("Link.TButton", [("Button.padding", {"sticky": "nswe", "children": [
             ("Button.label", {"sticky": "nswe"})]})])
@@ -720,7 +817,8 @@ class App:
         self._make_round_elements(style)
         # 圆角底图的九宫格边框本身占 r+1 像素，这里的 padding 是在它之外再加的
         style.configure("TButton", padding=(6, 0), foreground=T, background=P, width=0)
-        style.map("TButton", foreground=[("disabled", C["faint"])])
+        # 背景色只用于圆角外面，不随状态变（clam 默认禁用 / 按下时会换成灰色，四角就露出方块）
+        style.map("TButton", foreground=[("disabled", C["faint"])], background=[], lightcolor=[], darkcolor=[])
         style.configure("Accent.TButton", foreground="#FFFFFF", font=F(9, "bold"), padding=(8, 1))
         style.map("Accent.TButton", foreground=[("disabled", "#FFFFFF")])
         style.configure("Big.Accent.TButton", foreground="#FFFFFF", font=F(10, "bold"), padding=(14, 2))
@@ -729,8 +827,11 @@ class App:
         style.configure("Zoom.TButton", padding=(0, 0), width=-2)
         style.configure("Chip.TButton", padding=(3, -2), width=-4, foreground=T)
         style.configure("ChipOn.TButton", padding=(3, -2), width=-4, foreground=A, font=F(9, "bold"))
-        style.configure("Seg.TButton", padding=(10, -1), foreground=C["label"], font=F(9, "bold"))
-        style.configure("SegOn.TButton", padding=(10, -1), foreground=T, font=F(9, "bold"))
+        # 圆角外面露出来的是样式的 background：放在灰底上的按钮要用灰色，否则四角是白的
+        for st in ("Win.TButton", "Win.Danger.TButton", "Win.Big.Accent.TButton"):
+            style.configure(st, background=W)
+        style.configure("Seg.TButton", background=C["seg"], padding=(10, -1), foreground=C["label"], font=F(9, "bold"))
+        style.configure("SegOn.TButton", background=C["seg"], padding=(10, -1), foreground=T, font=F(9, "bold"))
         style.configure("Link.TButton", padding=(6, 2), foreground=A, background=P, font=F(9))
         style.map("Link.TButton", foreground=[("disabled", C["faint"]), ("active", C["accent_hover"])],
                   background=[("active", P)])
@@ -757,7 +858,7 @@ class App:
                       foreground=[("disabled", C["faint"])])
         for w in ("TEntry", "TCombobox", "TSpinbox"):
             style.configure(w, fieldbackground=P, background=P, bordercolor=L, lightcolor=P, darkcolor=P,
-                            arrowcolor=M, padding=(2, 0))
+                            arrowcolor=M, padding=(2, -2))   # 圆角边框已占 r+1 像素
             style.map(w, bordercolor=[("focus", A)], lightcolor=[("focus", P)],
                       fieldbackground=[("readonly", P), ("disabled", "#F3F4F5")],
                       foreground=[("disabled", C["faint"])])
@@ -768,7 +869,7 @@ class App:
                         borderwidth=0)
         style.layout("Main.TNotebook", [("Notebook.client", {"sticky": "nswe"})])
         # 下载功能页签：白底，选中的字变绿、下面一条绿线
-        style.configure("Under.TNotebook", background=P, bordercolor=C["card_border"], lightcolor=P, darkcolor=P,
+        style.configure("Under.TNotebook", background=P, bordercolor=P, lightcolor=P, darkcolor=P,
                         tabmargins=(12, 2, 12, 0), borderwidth=0)
         style.configure("Under.TNotebook.Tab", padding=(10, 9, 10, 9), foreground=M, background=P, font=F(9))
         style.map("Under.TNotebook.Tab", foreground=[("selected", A)], font=[("selected", F(9, "bold"))])
@@ -812,12 +913,13 @@ class App:
         style.configure("Head.TFrame", background=P)
         style.configure("HeadTitle.TLabel", background=P, font=F(11, "bold"))
         style.configure("HeadSub.TLabel", background=P, foreground="#6B7570", font=F(8))
-        style.configure("HeadChip.TLabel", background=C["accent_soft"], foreground=A, padding=(10, 3), font=F(8))
-        style.configure("Seg.TFrame", background=C["seg"])
+        style.configure("HeadChip.TLabel", background=P, foreground=A, padding=self._pill_pad, font=F(8))
+        style.configure("Seg.TFrame", background=P)            # 圆角外面是页头的白色
         # 任务数小标签
         for name, bg, fg in (("Pill", "#EEF1EF", T), ("PillOk", "#E8F5EC", A), ("PillSkip", "#E8F2F6", "#1F6F8B"),
                              ("PillFail", "#FDE8E7", "#B42318"), ("PillRun", "#FFF4D6", "#9A5B00")):
-            style.configure(f"{name}.TLabel", background=bg, foreground=fg, padding=(9, 1), font=F(8))
+            # background 是圆角外面露出来的颜色（= 所在卡片的白色），胶囊本身的颜色在底图里
+            style.configure(f"{name}.TLabel", background=P, foreground=fg, padding=self._pill_pad, font=F(8))
         style.configure("CardFoot.TFrame", background=C["foot"])
         style.configure("CardFoot.TLabel", background=C["foot"], foreground="#6B7570")
         style.configure("CardTitle.TLabel", font=F(10, "bold"))
@@ -915,8 +1017,7 @@ class App:
 
     def _card(self, parent):
         """白色卡片（浅灰细边框），放在灰色窗口底上。"""
-        return tk.Frame(parent, bg=C["page"], highlightthickness=1, highlightbackground=C["card_border"],
-                        highlightcolor=C["card_border"], bd=0)
+        return ttk.Frame(parent, style="Card.TFrame", padding=self.card_pad)
 
     def _build_header(self, parent):
         """页头：图标、软件名和当前账号 / 保存位置、三页切换、运行方式、缩放、使用说明。"""
@@ -936,7 +1037,7 @@ class App:
         self.head_sub = tk.StringVar()
         ttk.Label(box, textvariable=self.head_sub, style="HeadSub.TLabel").pack(anchor="w")
 
-        seg = tk.Frame(head, bg=C["seg"], padx=3, pady=3, highlightthickness=0, bd=0)
+        seg = ttk.Frame(head, style="Seg.TFrame", padding=4)
         seg.pack(side="left", padx=(28, 0))
         self.seg_btns = []
         for i, name in enumerate(("数据下载", "数据处理", "设置")):
@@ -975,11 +1076,11 @@ class App:
         # 三页：数据下载 / 数据处理 / 设置（页签本身隐藏，由页头的分段按钮切换）
         self.main_nb = ttk.Notebook(self.root, style="Main.TNotebook", takefocus=False)
         self.main_nb.grid(row=2, column=0, sticky="nsew")
-        outer = ttk.Frame(self.main_nb, style="Window.TFrame", padding=(16, 14, 16, 12))
+        outer = ttk.Frame(self.main_nb, style="Window.TFrame", padding=(10, 10, 10, 10))
         self.main_nb.add(outer, text="数据下载")
         self.proc_frame = ttk.Frame(self.main_nb, padding=(10, 10, 10, 6))
         self.main_nb.add(self.proc_frame, text="数据处理")
-        self.settings_frame = ttk.Frame(self.main_nb, style="Window.TFrame", padding=(16, 14, 16, 12))
+        self.settings_frame = ttk.Frame(self.main_nb, style="Window.TFrame", padding=(10, 10, 10, 10))
         self.main_nb.add(self.settings_frame, text="设置")
         self.proc = None
         self.main_nb.bind("<<NotebookTabChanged>>", self._on_main_tab)
@@ -1008,7 +1109,7 @@ class App:
 
         # 卡片 2：任务列表 + 日志
         c2 = self._card(outer)
-        c2.grid(row=1, column=0, sticky="nsew", pady=(14, 0))
+        c2.grid(row=1, column=0, sticky="nsew", pady=(6, 0))   # 卡片四周自带阴影留白
         c2.columnconfigure(0, weight=1)
         c2.rowconfigure(1, weight=1)
         self._build_task_head(c2)
@@ -1102,7 +1203,7 @@ class App:
         """设置页的一张卡片：白底细边框，标题在卡片里面；返回放内容的框。"""
         card = self._card(parent)
         card.grid(row=row, column=column, columnspan=columnspan, sticky="nsew",
-                  padx=(0 if column == 0 else 7, 0 if column + columnspan >= 2 else 7), pady=(0, 14))
+                  padx=(0 if column == 0 else 3, 0 if column + columnspan >= 2 else 3), pady=(0, 6))
         ttk.Label(card, text=title, style="Section.TLabel").pack(anchor="w", padx=16, pady=(12, 4))
         inner = ttk.Frame(card, padding=(16, 2, 16, 14))
         inner.pack(fill="both", expand=True)
@@ -2473,15 +2574,15 @@ class App:
         st.grid(row=0, column=1, sticky="ew", padx=8)
         # 文字太长时自动换成两行，不会被右边的按钮挡住
         st.bind("<Configure>", lambda e: st.configure(wraplength=max(e.width - 4, 80)))
-        b_sch = ttk.Button(bar, text="定时下载", command=self._edit_schedule)
+        b_sch = ttk.Button(bar, text="定时下载", style="Win.TButton", command=self._edit_schedule)
         b_sch.grid(row=0, column=2, padx=(0, 8))
         self.lock_widgets.append(b_sch)
-        ttk.Button(bar, text="打开下载目录", command=self._open_dir).grid(
+        ttk.Button(bar, text="打开下载目录", style="Win.TButton", command=self._open_dir).grid(
             row=0, column=3, padx=(0, 8))
-        self.stop_btn = ttk.Button(bar, text="停止", style="Danger.TButton", command=self._stop,
+        self.stop_btn = ttk.Button(bar, text="停止", style="Win.Danger.TButton", command=self._stop,
                                    state="disabled")
         self.stop_btn.grid(row=0, column=4, padx=(0, 8))
-        self.start_btn = ttk.Button(bar, text="▶  开始下载", style="Big.Accent.TButton", command=self._start)
+        self.start_btn = ttk.Button(bar, text="▶  开始下载", style="Win.Big.Accent.TButton", command=self._start)
         self.start_btn.grid(row=0, column=5)
 
     def _fit_window(self):
