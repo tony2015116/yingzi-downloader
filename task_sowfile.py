@@ -22,7 +22,7 @@ from copy import copy
 from collections import ChainMap
 
 from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.common.action_chains import ActionChains
+from yz_core import ActionChains            # 用到时才导入 selenium 的整套 webdriver
 from selenium.common.exceptions import InvalidSessionIdException, WebDriverException
 
 import yz_core as core

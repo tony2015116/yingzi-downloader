@@ -25,8 +25,8 @@ from collections import ChainMap
 
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.common.action_chains import ActionChains
-from selenium.webdriver.support.ui import Select
+from yz_core import ActionChains            # 用到时才导入 selenium 的整套 webdriver
+from yz_core import Select
 from selenium.common.exceptions import (
     ElementClickInterceptedException,
     ElementNotInteractableException,
