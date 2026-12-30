@@ -40,6 +40,7 @@ import traceback
 import subprocess
 
 import yz_core as core
+DOCS_URL = "https://mguo.dpdns.org/yingzi-downloader/"      # 使用说明网站（仓库 docs/ 文件夹，GitHub Pages）
 import schedule_plan as sp
 import task_report as rp
 import task_transfer as tr
@@ -121,7 +122,7 @@ STATE_BG = {"start": "#FFF4D6", "ok": "#E8F5EC", "empty": "#FBF6E2", "fail": "#F
 # 配色
 C = {
     # 浅灰窗口 + 白色内容区 + 绿色强调（与 v1.8 界面设计稿一致）
-    "window": "#E2E5E8", "page": "#FFFFFF", "card": "#FFFFFF", "head": "#F6F7F8", "field": "#FFFFFF",
+    "window": "#F2F4F3", "page": "#FFFFFF", "card_border": "#E3E7E5", "seg": "#EEF1EF", "foot": "#FAFBFA", "card": "#FFFFFF", "head": "#F6F7F8", "field": "#FFFFFF",
     "border": "#DDE1E5", "line": "#C9CED3",
     "text": "#1F2328", "label": "#4B5560", "muted": "#5B6570", "faint": "#A7ADB3",
     "accent": "#0F7A3C", "accent_hover": "#0A6431", "accent_soft": "#EAF5EE", "accent_text": "#0F7A3C",
@@ -144,6 +145,35 @@ def _seg_dist(px_, py_, ax, ay, bx, by):
     dx, dy = bx - ax, by - ay
     t = max(0.0, min(1.0, ((px_ - ax) * dx + (py_ - ay) * dy) / (dx * dx + dy * dy)))
     return ((px_ - ax - t * dx) ** 2 + (py_ - ay - t * dy) ** 2) ** 0.5
+
+
+def rounded_image(img, w, h, r, fill, border, bw=1.0, edge="#FFFFFF", bottom=None):
+    """在 PhotoImage 上画圆角矩形（按钮、输入框、页签的底图，配合 ttk 图片元素九宫格拉伸）。
+    圆角外面的像素设成透明，放在白色卡片或灰色窗口上都不会露出方角；边缘半透明的像素按 edge 颜色混合。
+    bottom=(颜色, 粗细)：底部画一条横线（页签选中时的绿色下划线）。"""
+    rows = []
+    transparent = []
+    for yy in range(h):
+        row = []
+        for xx in range(w):
+            cx, cy = xx + 0.5, yy + 0.5
+            qx, qy = abs(cx - w / 2) - (w / 2 - r), abs(cy - h / 2) - (h / 2 - r)
+            out = (max(qx, 0) ** 2 + max(qy, 0) ** 2) ** 0.5 + min(max(qx, qy), 0) - r if r > 0 else \
+                max(abs(cx - w / 2) - w / 2, abs(cy - h / 2) - h / 2)
+            inside = max(0.0, min(1.0, 0.5 - out))
+            if inside <= 0.02:
+                row.append(edge)
+                transparent.append((xx, yy))
+                continue
+            col = _mix(fill, border, max(0.0, min(1.0, out + bw + 0.5))) if bw > 0 else fill
+            if bottom and yy >= h - bottom[1]:
+                col = bottom[0]
+            row.append(_mix(edge, col, inside) if inside < 1 else col)
+        rows.append("{" + " ".join(row) + "}")
+    img.configure(width=w, height=h)
+    img.put(" ".join(rows), to=(0, 0))
+    for xx, yy in transparent:
+        img.transparency_set(xx, yy, True)
 
 
 def draw_checkbox(img, n, checked, fill, border, tick="#FFFFFF", bg="#FFFFFF", gap=0):
@@ -317,8 +347,8 @@ def set_icon(root):
 class TabBar(ttk.Notebook):
     """功能页签。保留 index_current()。高度跟着当前页签走（默认按最高的那页，矮的页签下面会空出一大块）。"""
 
-    def __init__(self, parent, fonts=None, on_change=None):
-        super().__init__(parent)
+    def __init__(self, parent, fonts=None, on_change=None, style=None):
+        super().__init__(parent, **({"style": style} if style else {}))
         self.bind("<<NotebookTabChanged>>", lambda e: self.after_idle(self.fit_height), add="+")
         if on_change:
             self.bind("<<NotebookTabChanged>>", lambda e: on_change(self.index_current()), add="+")
@@ -565,6 +595,76 @@ class App:
         "dis_off": (False, "#F3F4F5", "#D0D4D8"), "dis_on": (True, "#A9CDB6", "#A9CDB6"),
     }
 
+    # 圆角底图：名字 -> (底色, 边框色)；每种按钮的 (普通, 悬停, 按下, 不可用)
+    ROUND_SETS = {
+        "btn": [("#FFFFFF", "#D5DAD7"), ("#F4F6F5", "#C4CBC7"), ("#E9ECEB", "#BFC7C2"), ("#F4F5F5", "#E3E6E4")],
+        "accent": [("#0F7A3C", "#0F7A3C"), ("#0B6A33", "#0B6A33"), ("#095C2C", "#095C2C"), ("#B9C9BF", "#B9C9BF")],
+        "dark": [("#1F2328", "#1F2328"), ("#3A4048", "#3A4048"), ("#2A2F35", "#2A2F35"), ("#B9BEC3", "#B9BEC3")],
+        "danger": [("#FFFFFF", "#F0C7C3"), ("#FDF1F0", "#E9AFA9"), ("#FBE4E2", "#E39E97"), ("#F4F5F5", "#E3E6E4")],
+        "chip": [("#F2F4F3", "#F2F4F3"), ("#E7EBE9", "#E7EBE9"), ("#DDE3E0", "#DDE3E0"), ("#F4F5F5", "#F4F5F5")],
+        "chipon": [("#E8F5EC", "#E8F5EC"), ("#DDF0E4", "#DDF0E4"), ("#D2EADB", "#D2EADB"), ("#F4F5F5", "#F4F5F5")],
+        "seg": [("#EEF1EF", "#EEF1EF"), ("#E4E8E6", "#E4E8E6"), ("#DCE1DE", "#DCE1DE"), ("#EEF1EF", "#EEF1EF")],
+        "segon": [("#FFFFFF", "#E0E5E2"), ("#FFFFFF", "#D5DBD7"), ("#FFFFFF", "#D5DBD7"), ("#FFFFFF", "#E0E5E2")],
+        "field": [("#FFFFFF", "#D5DAD7"), ("#FFFFFF", "#0F7A3C"), ("#FFFFFF", "#0F7A3C"), ("#F4F5F5", "#E3E6E4")],
+    }
+
+    def _make_round_elements(self, style):
+        """圆角按钮 / 输入框 / 下划线页签：用代码画的图片做 ttk 元素（九宫格拉伸），替换 clam 的方角边框。"""
+        if getattr(self, "_round_done", False):
+            return
+        self._round = {}
+        r = max(4, round(self.px(6)))
+        size = 2 * r + 6
+        for name, states in self.ROUND_SETS.items():
+            imgs = []
+            for fill, border in states:
+                im = tk.PhotoImage(master=self.root)
+                rounded_image(im, size, size, r, fill, border, bw=0 if fill == border else 1.0,
+                              edge=C["page"] if name not in ("seg", "segon") else C["seg"])
+                imgs.append(im)
+            self._round[name] = imgs
+            normal, hover, pressed, disabled = imgs
+            spec = [("disabled", disabled), ("pressed", pressed), ("active", hover)]
+            if name == "field":
+                spec = [("disabled", disabled), ("focus", hover)]
+            try:
+                style.element_create(f"Yz.{name}.bg", "image", normal, *spec, border=r + 1, sticky="nsew")
+            except tk.TclError:
+                pass
+        # 下划线页签：普通是白底，选中时底部一条绿色粗线
+        tab_n, tab_s, tab_h = (tk.PhotoImage(master=self.root) for _ in range(3))
+        th = max(3, round(self.px(3)))
+        rounded_image(tab_n, 12, 12, 0, "#FFFFFF", "#FFFFFF", bw=0)
+        rounded_image(tab_h, 12, 12, 0, "#F7F9F8", "#F7F9F8", bw=0)
+        rounded_image(tab_s, 12, 12, 0, "#FFFFFF", "#FFFFFF", bw=0, bottom=(C["accent"], th))
+        self._round["tab"] = [tab_n, tab_s, tab_h]
+        try:
+            style.element_create("Yz.tab.bg", "image", tab_n, ("selected", tab_s), ("active", tab_h),
+                                 border=(2, 2, 2, th + 1), sticky="nsew")
+        except tk.TclError:
+            pass
+
+        def btn(el):
+            return [(f"Yz.{el}.bg", {"sticky": "nswe", "children": [
+                ("Button.padding", {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]})]})]
+        for st, el in (("TButton", "btn"), ("Accent.TButton", "accent"), ("Big.Accent.TButton", "accent"),
+                       ("Dark.TButton", "dark"), ("Danger.TButton", "danger"), ("Chip.TButton", "chip"),
+                       ("ChipOn.TButton", "chipon"), ("Seg.TButton", "seg"), ("SegOn.TButton", "segon")):
+            style.layout(st, btn(el))
+        style.layout("Link.TButton", [("Button.padding", {"sticky": "nswe", "children": [
+            ("Button.label", {"sticky": "nswe"})]})])
+        style.layout("TEntry", [("Yz.field.bg", {"sticky": "nswe", "children": [
+            ("Entry.padding", {"sticky": "nswe", "children": [("Entry.textarea", {"sticky": "nswe"})]})]})])
+        style.layout("TCombobox", [("Yz.field.bg", {"sticky": "nswe", "children": [
+            ("Combobox.downarrow", {"side": "right", "sticky": "ns"}),
+            ("Combobox.padding", {"expand": "1", "sticky": "nswe", "children": [
+                ("Combobox.textarea", {"sticky": "nswe"})]})]})])
+        style.layout("Under.TNotebook.Tab", [("Yz.tab.bg", {"sticky": "nswe", "children": [
+            ("Notebook.padding", {"side": "top", "sticky": "nswe", "children": [
+                ("Notebook.label", {"side": "top", "sticky": ""})]})]})])
+        style.layout("Main.TNotebook.Tab", [])                       # 最上面三页改由页头的分段按钮切换
+        self._round_done = True
+
     def _make_check_images(self):
         """勾选框图片：第一次创建，之后（缩放时）按新尺寸重画同一批图片，控件自动更新。"""
         n = max(11, round(self.px(15) * self.zoom))
@@ -593,25 +693,25 @@ class App:
         style.configure("TFrame", background=P)
         style.configure("Window.TFrame", background=W)
         style.configure("TLabel", background=P, foreground=T)
-        # 按钮：白底细边框；主按钮绿色；「开始下载」深色
-        style.configure("TButton", background=P, bordercolor=L, lightcolor=P, darkcolor=P, padding=(10, 4),
-                        relief="solid")
-        style.map("TButton", background=[("disabled", "#F3F4F5"), ("pressed", "#E9ECEE"), ("active", "#F3F5F6")],
-                  foreground=[("disabled", C["faint"])], bordercolor=[("focus", A)])
-        for name, bg, hover in (("Accent.TButton", A, C["accent_hover"]), ("Big.Accent.TButton", C["dark"], C["dark_hover"])):
-            style.configure(name, background=bg, foreground="#FFFFFF", bordercolor=bg, lightcolor=bg, darkcolor=bg,
-                            font=F(9, "bold"), padding=(14, 5) if name.startswith("Big") else (12, 4))
-            style.map(name, background=[("disabled", "#B9C2BC"), ("pressed", hover), ("active", hover)],
-                      bordercolor=[("disabled", "#B9C2BC"), ("active", hover)],
-                      lightcolor=[("active", hover)], darkcolor=[("active", hover)],
-                      foreground=[("disabled", "#FFFFFF")])
-        style.configure("Zoom.TButton", padding=(4, 0), width=-2)
-        style.configure("Chip.TButton", padding=(8, 1), width=-4, bordercolor="#D6DADE")
-        style.configure("ChipOn.TButton", padding=(8, 1), width=-4, foreground=A, background=C["accent_soft"],
-                        bordercolor=A, lightcolor=C["accent_soft"], darkcolor=C["accent_soft"], font=F(9, "bold"))
-        style.map("ChipOn.TButton", background=[("active", "#DDF0E4")])
-        for name in ("Danger.TButton", "Page.TButton"):
-            style.configure(name)
+        # 按钮、输入框、下划线页签：圆角图片元素（方案 A：精致卡片）
+        self._make_round_elements(style)
+        # 圆角底图的九宫格边框本身占 r+1 像素，这里的 padding 是在它之外再加的
+        style.configure("TButton", padding=(6, 0), foreground=T, background=P, width=0)
+        style.map("TButton", foreground=[("disabled", C["faint"])])
+        style.configure("Accent.TButton", foreground="#FFFFFF", font=F(9, "bold"), padding=(8, 1))
+        style.map("Accent.TButton", foreground=[("disabled", "#FFFFFF")])
+        style.configure("Big.Accent.TButton", foreground="#FFFFFF", font=F(10, "bold"), padding=(14, 2))
+        style.configure("Danger.TButton", foreground=C["danger"], padding=(6, 0))
+        style.map("Danger.TButton", foreground=[("disabled", C["faint"])])
+        style.configure("Zoom.TButton", padding=(0, 0), width=-2)
+        style.configure("Chip.TButton", padding=(3, -2), width=-4, foreground=T)
+        style.configure("ChipOn.TButton", padding=(3, -2), width=-4, foreground=A, font=F(9, "bold"))
+        style.configure("Seg.TButton", padding=(10, -1), foreground=C["label"], font=F(9, "bold"))
+        style.configure("SegOn.TButton", padding=(10, -1), foreground=T, font=F(9, "bold"))
+        style.configure("Link.TButton", padding=(6, 2), foreground=A, background=P, font=F(9))
+        style.map("Link.TButton", foreground=[("disabled", C["faint"]), ("active", C["accent_hover"])],
+                  background=[("active", P)])
+        style.configure("Page.TButton")
         # 勾选框：clam 主题自带的是叉号，换成自己画的对号（绿底白勾）
         self._make_check_images()
         try:
@@ -634,22 +734,32 @@ class App:
                       foreground=[("disabled", C["faint"])])
         for w in ("TEntry", "TCombobox", "TSpinbox"):
             style.configure(w, fieldbackground=P, background=P, bordercolor=L, lightcolor=P, darkcolor=P,
-                            arrowcolor=M, padding=(6, 3))
+                            arrowcolor=M, padding=(2, 0))
             style.map(w, bordercolor=[("focus", A)], lightcolor=[("focus", P)],
                       fieldbackground=[("readonly", P), ("disabled", "#F3F4F5")],
                       foreground=[("disabled", C["faint"])])
+        style.configure("TCombobox", bordercolor=P, arrowsize=self.px(12))   # 下拉箭头融进圆角框里
+        style.map("TCombobox", bordercolor=[("focus", P)])
         # 页签：最上面一层灰底，选中的白色；下载功能页签选中时绿色字
-        style.configure("Main.TNotebook", background=W, bordercolor=W, lightcolor=W, darkcolor=W, tabmargins=(8, 6, 8, 0))
+        style.configure("Main.TNotebook", background=W, bordercolor=W, lightcolor=W, darkcolor=W, tabmargins=0,
+                        borderwidth=0)
+        style.layout("Main.TNotebook", [("Notebook.client", {"sticky": "nswe"})])
+        # 下载功能页签：白底，选中的字变绿、下面一条绿线
+        style.configure("Under.TNotebook", background=P, bordercolor=C["card_border"], lightcolor=P, darkcolor=P,
+                        tabmargins=(12, 2, 12, 0), borderwidth=0)
+        style.configure("Under.TNotebook.Tab", padding=(10, 9, 10, 9), foreground=M, background=P, font=F(9))
+        style.map("Under.TNotebook.Tab", foreground=[("selected", A)], font=[("selected", F(9, "bold"))])
         style.configure("Main.TNotebook.Tab", padding=(22, 7), font=F(10, "bold"), background=W, foreground=C["label"],
                         bordercolor=W, lightcolor=W)
         style.map("Main.TNotebook.Tab", background=[("selected", P)], foreground=[("selected", T)],
                   font=[("selected", F(10, "bold"))],
                   bordercolor=[("selected", P)], lightcolor=[("selected", P)], expand=[("selected", (0, 0, 0, 0))])
-        style.configure("TNotebook", background=C["head"], bordercolor=B, lightcolor=P, darkcolor=B, tabmargins=(4, 4, 4, 0))
-        style.configure("TNotebook.Tab", padding=(16, 6), background=C["head"], foreground=C["label"],
-                        bordercolor=B, lightcolor=C["head"])
-        style.map("TNotebook.Tab", background=[("selected", P)], foreground=[("selected", A)],
-                  lightcolor=[("selected", P)], font=[("selected", F(9, "bold"))])
+        # 其他页签（数据处理页等）也用同样的下划线样式
+        style.configure("TNotebook", background=P, bordercolor=C["card_border"], lightcolor=P, darkcolor=P,
+                        tabmargins=(6, 2, 6, 0))
+        style.layout("TNotebook.Tab", style.layout("Under.TNotebook.Tab"))
+        style.configure("TNotebook.Tab", padding=(10, 8, 10, 8), background=P, foreground=M)
+        style.map("TNotebook.Tab", foreground=[("selected", A)], font=[("selected", F(9, "bold"))])
         style.configure("TLabelframe", background=P, bordercolor=B, lightcolor=P, darkcolor=P, relief="solid")
         style.configure("TLabelframe.Label", background=P, foreground=T)
         style.configure("TPanedwindow", background=P)
@@ -665,19 +775,35 @@ class App:
         style.configure("TScrollbar", background="#E3E6E9", troughcolor=C["head"], bordercolor=C["head"],
                         lightcolor="#E3E6E9", darkcolor="#E3E6E9", arrowcolor=M, gripcount=0)
         style.map("TScrollbar", background=[("active", "#D3D8DC")])
+        style.configure("Horizontal.TProgressbar", background=A, troughcolor="#E3E6E9", bordercolor="#E3E6E9",
+                        lightcolor=A, darkcolor=A)
         style.configure("Accent.Horizontal.TProgressbar", background=A, troughcolor="#E3E6E9", bordercolor="#E3E6E9",
                         lightcolor=A, darkcolor=A, thickness=self.px(8))
         style.configure("Log.Vertical.TScrollbar")
         # 文字样式
         style.configure("Hint.TLabel", foreground=M)
-        style.configure("Page.TLabel")
+        style.configure("Page.TLabel", background=W)
+        style.configure("Page.TFrame", background=W)
+        style.configure("Win.TLabel", background=W, foreground=C["label"])
+        # 页头
+        style.configure("Head.TFrame", background=P)
+        style.configure("HeadTitle.TLabel", background=P, font=F(11, "bold"))
+        style.configure("HeadSub.TLabel", background=P, foreground="#6B7570", font=F(8))
+        style.configure("HeadChip.TLabel", background=C["accent_soft"], foreground=A, padding=(10, 3), font=F(8))
+        style.configure("Seg.TFrame", background=C["seg"])
+        # 任务数小标签
+        for name, bg, fg in (("Pill", "#EEF1EF", T), ("PillOk", "#E8F5EC", A), ("PillSkip", "#E8F2F6", "#1F6F8B"),
+                             ("PillFail", "#FDE8E7", "#B42318"), ("PillRun", "#FFF4D6", "#9A5B00")):
+            style.configure(f"{name}.TLabel", background=bg, foreground=fg, padding=(9, 1), font=F(8))
+        style.configure("CardFoot.TFrame", background=C["foot"])
+        style.configure("CardFoot.TLabel", background=C["foot"], foreground="#6B7570")
         style.configure("CardTitle.TLabel", font=F(10, "bold"))
         style.configure("Section.TLabel", font=F(10, "bold"))
         style.configure("Stat.TLabel", foreground=M)
         style.configure("StatStrong.TLabel", foreground=C["accent_text"], font=F(9, "bold"))
         style.configure("Title.TLabel", font=F(10, "bold"))
         style.configure("PageTitle.TLabel", font=F(10, "bold"))
-        style.configure("PageHint.TLabel", foreground=C["accent_text"])
+        style.configure("PageHint.TLabel", foreground=C["accent_text"], background=W)
         style.configure("Link.TLabel", foreground=A, font=F(9, "bold"))
         style.configure("LogLine.TLabel", foreground=C["label"], font=F(9, "mono"), background=C["log_bg"])
         for k, col in LOG_COLOR.items():                 # 收起时那一行也按内容上色
@@ -693,50 +819,6 @@ class App:
         style.configure("StripSep.TLabel", background=C["strip"], foreground="#C3C9CF")
         style.configure("StripLink.TLabel", background=C["strip"], foreground=A, font=F(9, "bold"))
 
-    def _card(self, parent, title, subtitle=None, collapse_key=None, summary_var=None):
-        """分组框（ttk.LabelFrame，系统原生外观）：标题行在边框上，内容在框里。返回 (外框, 标题行, 内容区)。
-        collapse_key：可折叠（点标题折叠 / 展开，状态记在设置里）；summary_var：折叠时标题行显示的摘要。"""
-        outer = ttk.LabelFrame(parent, padding=(10, 2, 10, 8))
-        head = ttk.Frame(outer)
-        outer.configure(labelwidget=head)
-        arrow = None
-        if collapse_key:
-            arrow = ttk.Label(head, text="▾", width=2, cursor="hand2")
-            arrow.pack(side="left")
-        t = ttk.Label(head, text=title, style="CardTitle.TLabel", cursor="hand2" if collapse_key else "")
-        t.pack(side="left")
-        sub = None
-        if subtitle or summary_var is not None:
-            sub = ttk.Label(head, text=subtitle or "", style="Hint.TLabel")
-            sub.pack(side="left", padx=(10, 0))
-        body = ttk.Frame(outer)
-        body.pack(fill="both", expand=True)
-        if collapse_key:
-            pad = ttk.Frame(outer, height=4)
-
-            def apply(collapsed):
-                self.collapsed[collapse_key] = collapsed
-                arrow.configure(text="▸" if collapsed else "▾")
-                if collapsed:
-                    body.pack_forget()
-                    pad.pack(fill="x")
-                    if sub is not None and summary_var is not None:
-                        sub.configure(textvariable=summary_var)
-                else:
-                    pad.pack_forget()
-                    body.pack(fill="both", expand=True)
-                    if sub is not None and summary_var is not None:
-                        sub.configure(textvariable="")
-                        sub.configure(text=subtitle or "")
-
-            def toggle(_e=None):
-                apply(not self.collapsed.get(collapse_key, False))
-                self.root.after(50, self._restore_sash)
-            for w in (arrow, t) + ((sub,) if sub is not None else ()):
-                w.bind("<Button-1>", toggle)
-            self._card_apply[collapse_key] = apply
-        return outer, head, body
-
     def _init_collapse(self):
         """下载页摘要条跟着设置变化。（以前的「账号与设置」「添加下载任务」折叠框已去掉。）"""
         for v in (self.user_var, self.dir_var, self.headless_var, self.keep_login_var, self.folder_mode_var,
@@ -745,19 +827,13 @@ class App:
         self._update_settings_summary()
 
     def _update_settings_summary(self):
-        sv = self.strip_vars
-        sv["user"].set(self.user_var.get().strip() or "（未填，点「更改设置」）")
-        sv["dir"].set(self.dir_var.get().strip() or default_root())
-        flags = [("✓ " if v.get() else "✗ ") + n for n, v in (("记住登录", self.keep_login_var),
-                                                             ("接口加速", self.api_var))]
-        if self.headless_var.get():
-            flags.append("✓ 后台运行")
-        sv["flags"].set("　".join(flags))
-        try:
-            n = int(self.r_recent.get())
-        except (ValueError, tk.TclError):
-            n = 1
-        sv["skip"].set(f"已下载的整月跳过（最近 {n} 个月重下）" if n else "已下载的整月都跳过")
+        """页头：版本 · 账号 · 保存位置；右边的绿色小标签显示运行方式（点它到设置页）。"""
+        from yz_version import __version__ as ver
+        user = self.user_var.get().strip() or "未填账号"
+        self.head_sub.set(f"v{ver}  ·  {user}  ·  {self.dir_var.get().strip() or default_root()}")
+        flags = [n for n, v in (("记住登录", self.keep_login_var), ("接口加速", self.api_var),
+                                ("后台运行", self.headless_var)) if v.get()]
+        self.head_chip.set("● " + " · ".join(flags) if flags else "设置运行方式 ›")
 
     # ---------------------------------------------------------------- 缩放
     def _row_h(self):
@@ -814,44 +890,87 @@ class App:
         if hasattr(self, "zoom_var"):
             self.zoom_var.set(f"{round(self.zoom * 100)}%")
 
-    def _build_corner(self, parent):
-        """标签页那一行的右侧：缩放、最适窗口、检查更新（和 tidyppt-station 一样放在标签页右上角，不另占一行）。"""
-        zm = ttk.Frame(parent, style="Window.TFrame")
+    def _card(self, parent):
+        """白色卡片（浅灰细边框），放在灰色窗口底上。"""
+        return tk.Frame(parent, bg=C["page"], highlightthickness=1, highlightbackground=C["card_border"],
+                        highlightcolor=C["card_border"], bd=0)
+
+    def _build_header(self, parent):
+        """页头：图标、软件名和当前账号 / 保存位置、三页切换、运行方式、缩放、使用说明。"""
+        head = ttk.Frame(parent, style="Head.TFrame", padding=(16, 9, 16, 9))
+        head.grid(row=0, column=0, sticky="ew")
+        tk.Frame(parent, bg=C["card_border"], height=1).grid(row=1, column=0, sticky="ew")
+        try:
+            icon = tk.PhotoImage(master=self.root, file=os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.png"))
+            k = max(1, round(icon.width() / self.px(34)))
+            self._head_icon = icon.subsample(k, k)
+            ttk.Label(head, image=self._head_icon, background=C["page"]).pack(side="left", padx=(0, 10))
+        except Exception:
+            pass
+        box = ttk.Frame(head, style="Head.TFrame")
+        box.pack(side="left")
+        ttk.Label(box, text="影子科技数据下载器", style="HeadTitle.TLabel").pack(anchor="w")
+        self.head_sub = tk.StringVar()
+        ttk.Label(box, textvariable=self.head_sub, style="HeadSub.TLabel").pack(anchor="w")
+
+        seg = tk.Frame(head, bg=C["seg"], padx=3, pady=3, highlightthickness=0, bd=0)
+        seg.pack(side="left", padx=(28, 0))
+        self.seg_btns = []
+        for i, name in enumerate(("数据下载", "数据处理", "设置")):
+            b = ttk.Button(seg, text=name, style="SegOn.TButton" if i == 0 else "Seg.TButton",
+                           command=lambda i=i: self.main_nb.select(i), takefocus=False)
+            b.pack(side="left", padx=1)
+            self.seg_btns.append(b)
+
+        ttk.Button(head, text="使用说明", command=self._open_docs).pack(side="right")
+        ttk.Button(head, text="最适窗口", command=self._best_fit).pack(side="right", padx=(0, 8))
+        zm = ttk.Frame(head, style="Head.TFrame")
+        zm.pack(side="right", padx=(0, 12))
         ttk.Button(zm, text="－", style="Zoom.TButton", command=lambda: self._zoom_step(-1)).pack(side="left")
         self.zoom_var = tk.StringVar()
-        zl = ttk.Label(zm, textvariable=self.zoom_var, width=5, anchor="center", cursor="hand2",
-                       background=C["window"])
+        zl = ttk.Label(zm, textvariable=self.zoom_var, width=5, anchor="center", cursor="hand2", background=C["page"])
         zl.pack(side="left")
         zl.bind("<Button-1>", lambda e: self._set_zoom(1.0))
         ttk.Button(zm, text="＋", style="Zoom.TButton", command=lambda: self._zoom_step(1)).pack(side="left")
-        ttk.Button(zm, text="最适窗口", command=self._best_fit).pack(side="left", padx=(8, 0))
-        return zm
+        self.head_chip = tk.StringVar()
+        chip = ttk.Label(head, textvariable=self.head_chip, style="HeadChip.TLabel", cursor="hand2")
+        chip.pack(side="right", padx=(0, 14))
+        chip.bind("<Button-1>", self._show_settings)
+
+    def _sync_segments(self):
+        try:
+            idx = self.main_nb.index("current")
+        except tk.TclError:
+            return
+        for i, b in enumerate(getattr(self, "seg_btns", [])):
+            b.configure(style="SegOn.TButton" if i == idx else "Seg.TButton")
 
     def _build_ui(self):
-        self.root.rowconfigure(0, weight=1)
+        self.root.rowconfigure(2, weight=1)
         self.root.columnconfigure(0, weight=1)
-        # 最上面三页：数据下载 / 数据处理 / 设置（缩放、最适窗口放在这一行右边）
-        self.main_nb = ttk.Notebook(self.root, style="Main.TNotebook")
-        self.main_nb.grid(row=0, column=0, sticky="nsew")
-        outer = ttk.Frame(self.main_nb, padding=(14, 12, 14, 10))
+        self._build_header(self.root)
+        # 三页：数据下载 / 数据处理 / 设置（页签本身隐藏，由页头的分段按钮切换）
+        self.main_nb = ttk.Notebook(self.root, style="Main.TNotebook", takefocus=False)
+        self.main_nb.grid(row=2, column=0, sticky="nsew")
+        outer = ttk.Frame(self.main_nb, style="Window.TFrame", padding=(16, 14, 16, 12))
         self.main_nb.add(outer, text="数据下载")
-        self.proc_frame = ttk.Frame(self.main_nb, padding=(8, 8, 8, 6))
+        self.proc_frame = ttk.Frame(self.main_nb, padding=(10, 10, 10, 6))
         self.main_nb.add(self.proc_frame, text="数据处理")
-        self.settings_frame = ttk.Frame(self.main_nb, padding=(18, 16, 18, 12))
+        self.settings_frame = ttk.Frame(self.main_nb, style="Window.TFrame", padding=(16, 14, 16, 12))
         self.main_nb.add(self.settings_frame, text="设置")
         self.proc = None
-        self._build_corner(self.root).place(in_=self.main_nb, relx=1.0, y=self.px(6), x=-self.px(12), anchor="ne")
         self.main_nb.bind("<<NotebookTabChanged>>", self._on_main_tab)
 
-        self._build_settings_page(self.settings_frame)     # 先建设置页：下载页的摘要条要用到里面的变量
+        self._build_settings_page(self.settings_frame)     # 先建设置页：页头要显示里面的账号、目录
 
         outer.columnconfigure(0, weight=1)
-        outer.rowconfigure(3, weight=1)
-        self._build_summary_strip(outer)
-
-        # 下载功能页签：只放这类任务自己的条件
-        self.nb = TabBar(outer)
-        self.nb.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        outer.rowconfigure(1, weight=1)
+        # 卡片 1：下载功能页签，只放这类任务自己的条件
+        c1 = self._card(outer)
+        c1.grid(row=0, column=0, sticky="ew")
+        c1.columnconfigure(0, weight=1)
+        self.nb = TabBar(c1, style="Under.TNotebook")
+        self.nb.grid(row=0, column=0, sticky="ew")
         self._tab_report(self.nb)
         self._tab_transfer(self.nb)
         self._tab_sow(self.nb)
@@ -862,14 +981,27 @@ class App:
             self.nb.select(int(self.settings.get("tab", 0)))
         except Exception:
             pass
-
         self.root.after_idle(self.nb.fit_height)
-        self._build_task_head(outer)
-        self.paned = ttk.PanedWindow(outer, orient="vertical")
-        self.paned.grid(row=3, column=0, sticky="nsew")
+
+        # 卡片 2：任务列表 + 日志
+        c2 = self._card(outer)
+        c2.grid(row=1, column=0, sticky="nsew", pady=(14, 0))
+        c2.columnconfigure(0, weight=1)
+        c2.rowconfigure(1, weight=1)
+        self._build_task_head(c2)
+        self.paned = ttk.PanedWindow(c2, orient="vertical")
+        self.paned.grid(row=1, column=0, sticky="nsew")
         self._build_task_list(self.paned)
-        self._build_log(outer)
+        self._build_log(c2)
         self._build_bottom_bar(outer)
+
+    def _open_docs(self, anchor=""):
+        """用默认浏览器打开使用说明网站（只有点了才联网）。"""
+        import webbrowser
+        try:
+            webbrowser.open(DOCS_URL + anchor)
+        except Exception as e:
+            messagebox.showinfo("使用说明", f"没能打开浏览器，请手动打开：\n{DOCS_URL}\n\n（{e}）")
 
     def _show_settings(self, _e=None):
         self.main_nb.select(self.settings_frame)
@@ -916,6 +1048,7 @@ class App:
 
     # ---------------------------------------------------------------- 数据处理页（用到时才加载 pandas）
     def _on_main_tab(self, _e=None):
+        self._sync_segments()
         try:
             idx = self.main_nb.index("current")
         except tk.TclError:
@@ -943,11 +1076,14 @@ class App:
         self.root.after(30, build)
 
     def _settings_card(self, parent, title, row, column, columnspan=1):
-        card = ttk.LabelFrame(parent, padding=(14, 6, 14, 12))
-        card.configure(labelwidget=ttk.Label(parent, text=" " + title + " ", style="Section.TLabel"))
+        """设置页的一张卡片：白底细边框，标题在卡片里面；返回放内容的框。"""
+        card = self._card(parent)
         card.grid(row=row, column=column, columnspan=columnspan, sticky="nsew",
-                  padx=(0 if column == 0 else 8, 0 if column + columnspan >= 2 else 8), pady=(0, 14))
-        return card
+                  padx=(0 if column == 0 else 7, 0 if column + columnspan >= 2 else 7), pady=(0, 14))
+        ttk.Label(card, text=title, style="Section.TLabel").pack(anchor="w", padx=16, pady=(12, 4))
+        inner = ttk.Frame(card, padding=(16, 2, 16, 14))
+        inner.pack(fill="both", expand=True)
+        return inner
 
     def _build_settings_page(self, page):
         """「设置」页：账号、运行方式、保存位置、定时下载、软件。不常改的都放这里，下载页只留一行摘要。"""
@@ -1085,34 +1221,11 @@ class App:
             self.update_btn = ttk.Button(r, text="检查更新", command=self._check_update)
             self.update_btn.pack(side="left", padx=(0, 8))
         ttk.Button(r, text="打开数据文件夹", command=lambda: _open_path(DATA_DIR)).pack(side="left")
+        ttk.Button(r, text="使用说明", command=self._open_docs).pack(side="left", padx=(8, 0))
+        link = ttk.Label(f, text=DOCS_URL, style="Link.TLabel", cursor="hand2")
+        link.pack(anchor="w", pady=(8, 0))
+        link.bind("<Button-1>", lambda e: self._open_docs())
 
-    def _build_summary_strip(self, outer):
-        """下载页顶部一行：当前账号、保存位置、运行方式；点「更改设置 ›」到设置页。"""
-        bar = tk.Frame(outer, bg=C["strip"], highlightthickness=1, highlightbackground=C["strip_border"])
-        bar.grid(row=0, column=0, sticky="ew")
-        inner = ttk.Frame(bar, style="Strip.TFrame", padding=(10, 6))
-        inner.pack(fill="x")
-        self.strip_vars = {k: tk.StringVar() for k in ("user", "dir", "flags", "skip")}
-
-        def sep():
-            ttk.Label(inner, text="|", style="StripSep.TLabel").pack(side="left", padx=8)
-        ttk.Label(inner, text="账号", style="StripMuted.TLabel").pack(side="left")
-        ttk.Label(inner, textvariable=self.strip_vars["user"], style="Strip.TLabel",
-                  font=self.F(9, "bold")).pack(side="left", padx=(6, 0))
-        sep()
-        ttk.Label(inner, text="保存到", style="StripMuted.TLabel").pack(side="left")
-        ttk.Label(inner, textvariable=self.strip_vars["dir"], style="Strip.TLabel").pack(side="left", padx=(6, 0))
-        sep()
-        ttk.Label(inner, textvariable=self.strip_vars["flags"], style="StripOk.TLabel").pack(side="left")
-        sep()
-        ttk.Label(inner, textvariable=self.strip_vars["skip"], style="StripMuted.TLabel").pack(side="left")
-        link = ttk.Label(inner, text="更改设置 ›", style="StripLink.TLabel", cursor="hand2")
-        link.pack(side="right")
-        link.bind("<Button-1>", self._show_settings)
-        for w in (bar, inner):
-            w.bind("<Double-1>", self._show_settings)
-
-    # ---------------------------------------------------------------- 母猪综合查询
     def _tab_report(self, nb):
         f = ttk.Frame(nb, padding=(6, 14, 6, 2))
         nb.add(f, text=rp.TITLE)
@@ -2158,22 +2271,43 @@ class App:
         dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
 
     # ================================================================ 任务列表 / 日志
-    def _build_task_head(self, outer):
-        """任务列表上面一行：标题、统计、删除 / 清除按钮。"""
-        tb = ttk.Frame(outer)
-        tb.grid(row=2, column=0, sticky="ew", pady=(12, 6))
+    def _build_task_head(self, card):
+        """任务卡片的标题行：「下载任务」、各状态的数量小标签、删除 / 清除。"""
+        tb = ttk.Frame(card, padding=(16, 10, 12, 8))
+        tb.grid(row=0, column=0, sticky="ew")
         ttk.Label(tb, text="下载任务", style="Section.TLabel").pack(side="left")
         self.stat_var = tk.StringVar(value="暂无任务")
-        ttk.Label(tb, textvariable=self.stat_var, style="StatStrong.TLabel").pack(side="left", padx=(12, 0))
+        self.pill_anchor = ttk.Frame(tb)                  # 先建：后建的控件会盖在它上面
+        self.pill_anchor.pack(side="left", padx=(10, 0))
+        self.pills = {}
+        for key, style_ in (("all", "Pill"), ("ok", "PillOk"), ("run", "PillRun"), ("skip", "PillSkip"),
+                            ("fail", "PillFail")):
+            v = tk.StringVar()
+            lab = ttk.Label(tb, textvariable=v, style=f"{style_}.TLabel")
+            self.pills[key] = (v, lab)
         self.count_var = tk.StringVar(value="")
         ttk.Label(tb, textvariable=self.count_var, style="Hint.TLabel").pack(side="left", padx=(12, 0))
-        b3 = ttk.Button(tb, text="清空列表", command=self._clear_tasks)
+        b3 = ttk.Button(tb, text="清空列表", style="Link.TButton", command=self._clear_tasks)
         b3.pack(side="right")
-        b2 = ttk.Button(tb, text="清除已完成", command=self._clear_done)
-        b2.pack(side="right", padx=8)
-        b1 = ttk.Button(tb, text="删除选中", command=self._del_selected)
+        ttk.Label(tb, text="·", style="Hint.TLabel").pack(side="right")
+        b2 = ttk.Button(tb, text="清除已完成", style="Link.TButton", command=self._clear_done)
+        b2.pack(side="right")
+        ttk.Label(tb, text="·", style="Hint.TLabel").pack(side="right")
+        b1 = ttk.Button(tb, text="删除选中", style="Link.TButton", command=self._del_selected)
         b1.pack(side="right")
         self.lock_widgets += [b1, b2, b3]
+
+    def _show_pills(self, counts):
+        """按数量显示小标签（0 的不显示）。"""
+        for v, lab in self.pills.values():
+            lab.pack_forget()
+        for key, text in (("all", "共 {}"), ("ok", "完成 {}"), ("run", "进行中 {}"), ("skip", "跳过 {}"),
+                          ("fail", "失败 {}")):
+            n = counts.get(key, 0)
+            if n:
+                v, lab = self.pills[key]
+                v.set(text.format(n))
+                lab.pack(in_=self.pill_anchor, side="left", padx=(0, 6))
 
     def _build_task_list(self, outer):
         f = ttk.Frame(outer)
@@ -2186,7 +2320,7 @@ class App:
         # 最后一列会自动拉宽填满（_fill_tree_width）；这里只是最小宽度，不让表格把窗口撑得太宽
         widths = {"seq": 42, "kind": 100, "desc": 320, "status": 110, "count": 100, "elapsed": 72, "file": 220}
         self.col_widths = widths
-        box = tk.Frame(f, bg=C["card"], highlightthickness=1, highlightbackground=C["border"])
+        box = tk.Frame(f, bg=C["card"], highlightthickness=0)
         box.grid(row=0, column=0, sticky="nsew")
         box.rowconfigure(0, weight=1)
         box.columnconfigure(0, weight=1)
@@ -2229,9 +2363,10 @@ class App:
 
     def _build_log(self, outer):
         """运行日志：平时收成一行（只显示最新一条），点开在任务列表下面显示全部，可拖动分隔条调高度。"""
-        bar = tk.Frame(outer, bg=C["log_bg"], highlightthickness=1, highlightbackground=C["border"])
-        bar.grid(row=4, column=0, sticky="ew", pady=(8, 0))
-        inner = ttk.Frame(bar, style="LogBar.TFrame", padding=(10, 5))
+        tk.Frame(outer, bg=C["card_border"], height=1).grid(row=2, column=0, sticky="ew")
+        bar = tk.Frame(outer, bg=C["log_bg"], highlightthickness=0)
+        bar.grid(row=3, column=0, sticky="ew")
+        inner = ttk.Frame(bar, style="LogBar.TFrame", padding=(16, 6))
         inner.pack(fill="x")
         self.log_toggle = ttk.Label(inner, text="运行日志 ▸", style="LogBar.TLabel", cursor="hand2")
         self.log_toggle.pack(side="left")
@@ -2249,11 +2384,11 @@ class App:
         c.pack(side="right")
         c.bind("<Button-1>", lambda e: self._clear_log())
 
-        f = ttk.Frame(self.paned, padding=(0, 6, 0, 0))
+        f = ttk.Frame(self.paned, padding=(0, 0, 0, 0))
         self.log_pane = f
         f.rowconfigure(0, weight=1)
         f.columnconfigure(0, weight=1)
-        box = tk.Frame(f, bg=C["log_bg"], highlightthickness=1, highlightbackground=C["border"])
+        box = tk.Frame(f, bg=C["log_bg"], highlightthickness=1, highlightbackground=C["card_border"])
         box.grid(row=0, column=0, sticky="nsew")
         box.rowconfigure(0, weight=1)
         box.columnconfigure(0, weight=1)
@@ -2298,7 +2433,7 @@ class App:
 
     def _build_bottom_bar(self, outer):
         bar = ttk.Frame(outer, style="Page.TFrame")
-        bar.grid(row=5, column=0, sticky="ew", pady=(10, 0))
+        bar.grid(row=2, column=0, sticky="ew", pady=(14, 0))
         bar.columnconfigure(1, weight=1)
         prog = ttk.Frame(bar, style="Page.TFrame")
         prog.grid(row=0, column=0, sticky="w")
@@ -2320,10 +2455,10 @@ class App:
         self.lock_widgets.append(b_sch)
         ttk.Button(bar, text="打开下载目录", command=self._open_dir).grid(
             row=0, column=3, padx=(0, 8))
-        self.stop_btn = ttk.Button(bar, text="停止", command=self._stop,
+        self.stop_btn = ttk.Button(bar, text="停止", style="Danger.TButton", command=self._stop,
                                    state="disabled")
         self.stop_btn.grid(row=0, column=4, padx=(0, 8))
-        self.start_btn = ttk.Button(bar, text="开始下载", style="Big.Accent.TButton", command=self._start)
+        self.start_btn = ttk.Button(bar, text="▶  开始下载", style="Big.Accent.TButton", command=self._start)
         self.start_btn.grid(row=0, column=5)
 
     def _fit_window(self):
@@ -2411,17 +2546,20 @@ class App:
         n = len(self.tasks)
         if not n:
             self.stat_var.set("暂无任务")
+            self._show_pills({})
             self.count_var.set("在上方选好条件，点「＋ 添加到任务列表」")
             return
         ok = sum(1 for t in self.tasks if t["state"] in ("ok", "empty"))
         skip = sum(1 for t in self.tasks if t["state"] == "skip")
         fail = sum(1 for t in self.tasks if t["state"] == "fail")
+        run = sum(1 for t in self.tasks if t["state"] == "start")
         rows = sum(t.get("n") or 0 for t in self.tasks if t["state"] == "ok")
         kinds = [KINDS[k][0] for k in KIND_ORDER if any(t["kind"] == k for t in self.tasks)]
         self.stat_var.set(f"共 {n} 个  ·  完成 {ok}" + (f"  ·  跳过 {skip}" if skip else "")
                           + (f"  ·  失败 {fail}" if fail else "")
                           + (f"  ·  已下载 {rows:,} 条" if rows else ""))
-        self.count_var.set("包含：" + "、".join(kinds))
+        self._show_pills({"all": n, "ok": ok, "run": run, "skip": skip, "fail": fail})
+        self.count_var.set((f"已下载 {rows:,} 条  ·  " if rows else "") + "、".join(kinds))
 
     def _add(self, kind, desc, **params):
         """返回 (任务, 是否新添加)；同样的任务已在列表里时返回已有的那个。"""
