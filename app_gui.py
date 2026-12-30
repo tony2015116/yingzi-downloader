@@ -40,6 +40,7 @@ import traceback
 import subprocess
 
 import yz_core as core
+DOCS_URL = "https://mguo.dpdns.org/yingzi-downloader/"      # 使用说明网站（仓库 docs/ 文件夹，GitHub Pages）
 import schedule_plan as sp
 import task_report as rp
 import task_transfer as tr
@@ -825,6 +826,7 @@ class App:
         zl.bind("<Button-1>", lambda e: self._set_zoom(1.0))
         ttk.Button(zm, text="＋", style="Zoom.TButton", command=lambda: self._zoom_step(1)).pack(side="left")
         ttk.Button(zm, text="最适窗口", command=self._best_fit).pack(side="left", padx=(8, 0))
+        ttk.Button(zm, text="使用说明", command=self._open_docs).pack(side="left", padx=(8, 0))
         return zm
 
     def _build_ui(self):
@@ -870,6 +872,14 @@ class App:
         self._build_task_list(self.paned)
         self._build_log(outer)
         self._build_bottom_bar(outer)
+
+    def _open_docs(self, anchor=""):
+        """用默认浏览器打开使用说明网站（只有点了才联网）。"""
+        import webbrowser
+        try:
+            webbrowser.open(DOCS_URL + anchor)
+        except Exception as e:
+            messagebox.showinfo("使用说明", f"没能打开浏览器，请手动打开：\n{DOCS_URL}\n\n（{e}）")
 
     def _show_settings(self, _e=None):
         self.main_nb.select(self.settings_frame)
@@ -1085,6 +1095,10 @@ class App:
             self.update_btn = ttk.Button(r, text="检查更新", command=self._check_update)
             self.update_btn.pack(side="left", padx=(0, 8))
         ttk.Button(r, text="打开数据文件夹", command=lambda: _open_path(DATA_DIR)).pack(side="left")
+        ttk.Button(r, text="使用说明", command=self._open_docs).pack(side="left", padx=(8, 0))
+        link = ttk.Label(f, text=DOCS_URL, style="Link.TLabel", cursor="hand2")
+        link.pack(anchor="w", pady=(8, 0))
+        link.bind("<Button-1>", lambda e: self._open_docs())
 
     def _build_summary_strip(self, outer):
         """下载页顶部一行：当前账号、保存位置、运行方式；点「更改设置 ›」到设置页。"""
