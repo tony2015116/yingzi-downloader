@@ -28,6 +28,7 @@
 """
 
 import os
+import functools
 import re
 import sys
 import json
@@ -134,6 +135,7 @@ C = {
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+@functools.lru_cache(maxsize=4096)
 def _mix(c1, c2, a):
     """两种颜色按 a（0～1，c2 的比例）混合。"""
     x = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
@@ -174,6 +176,21 @@ def rounded_image(img, w, h, r, fill, border, bw=1.0, edge="#FFFFFF", bottom=Non
     img.put(" ".join(rows), to=(0, 0))
     for xx, yy in transparent:
         img.transparency_set(xx, yy, True)
+
+
+def nine_expand(master, small, b, w, h):
+    """把小的九宫格底图放大成 w×h：四角原样，四边和中间用 Tk 的 copy 平铺（不用逐像素重算）。
+    ttk 画图片元素时会把中间部分一块块平铺到控件上，底图中间越小、要贴的块越多、重绘越慢
+    （带透明像素的图片在 Windows 上每贴一块都要做一次混合），所以先放大，控件重绘时只贴一两块。"""
+    sw, sh = small.width(), small.height()
+    big = tk.PhotoImage(master=master, width=w, height=h)
+    xs = [(0, b, 0, b), (b, sw - b, b, w - b), (sw - b, sw, w - b, w)]      # (源起, 源止, 目标起, 目标止)
+    ys = [(0, b, 0, b), (b, sh - b, b, h - b), (sh - b, sh, h - b, h)]
+    for sx0, sx1, dx0, dx1 in xs:
+        for sy0, sy1, dy0, dy1 in ys:
+            if sx1 > sx0 and sy1 > sy0 and dx1 > dx0 and dy1 > dy0:
+                big.tk.call(big, "copy", small, "-from", sx0, sy0, sx1, sy1, "-to", dx0, dy0, dx1, dy1)
+    return big
 
 
 def draw_checkbox(img, n, checked, fill, border, tick="#FFFFFF", bg="#FFFFFF", gap=0):
@@ -615,32 +632,38 @@ class App:
         self._round = {}
         r = max(4, round(self.px(6)))
         size = 2 * r + 6
+        big_w, big_h = 2 * (r + 1) + 160, 2 * (r + 1) + 40                     # 一般按钮、输入框一块就贴满
         for name, states in self.ROUND_SETS.items():
             imgs = []
             for fill, border in states:
                 im = tk.PhotoImage(master=self.root)
                 rounded_image(im, size, size, r, fill, border, bw=0 if fill == border else 1.0,
                               edge=C["page"] if name not in ("seg", "segon") else C["seg"])
-                imgs.append(im)
+                imgs.append(nine_expand(self.root, im, r + 1, big_w, big_h))     # 放大，重绘时少贴几块
             self._round[name] = imgs
             normal, hover, pressed, disabled = imgs
             spec = [("disabled", disabled), ("pressed", pressed), ("active", hover)]
             if name == "field":
                 spec = [("disabled", disabled), ("focus", hover)]
             try:
-                style.element_create(f"Yz.{name}.bg", "image", normal, *spec, border=r + 1, sticky="nsew")
+                style.element_create(f"Yz.{name}.bg", "image", normal, *spec, border=r + 1, sticky="nsew",
+                                     width=size, height=size)        # 按小图算控件尺寸，不被放大的底图撑大
             except tk.TclError:
                 pass
         # 下划线页签：普通是白底，选中时底部一条绿色粗线
         tab_n, tab_s, tab_h = (tk.PhotoImage(master=self.root) for _ in range(3))
         th = max(3, round(self.px(3)))
-        rounded_image(tab_n, 12, 12, 0, "#FFFFFF", "#FFFFFF", bw=0)
-        rounded_image(tab_h, 12, 12, 0, "#F7F9F8", "#F7F9F8", bw=0)
-        rounded_image(tab_s, 12, 12, 0, "#FFFFFF", "#FFFFFF", bw=0, bottom=(C["accent"], th))
+        for im, col, bot in ((tab_n, "#FFFFFF", None), (tab_h, "#F7F9F8", None),
+                             (tab_s, "#FFFFFF", (C["accent"], th))):       # 页签底图没有透明像素，直接画大
+            im.configure(width=140, height=th + 44)
+            im.put(col, to=(0, 0, 140, th + 44))
+            if bot:
+                im.put(bot[0], to=(0, th + 44 - th, 140, th + 44))
         self._round["tab"] = [tab_n, tab_s, tab_h]
         try:
             style.element_create("Yz.tab.bg", "image", tab_n, ("selected", tab_s), ("active", tab_h),
-                                 border=(2, 2, 2, th + 1), sticky="nsew")
+                                 border=(2, 2, 2, th + 1), sticky="nsew",
+                                 width=12, height=12)
         except tk.TclError:
             pass
 
