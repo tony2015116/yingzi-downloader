@@ -165,29 +165,40 @@ def rounded_image(img, w, h, r, fill, border, bw=1.0, edge=None, bottom=None):
     """在 PhotoImage 上画圆角矩形（按钮、输入框、胶囊的底图，配合 ttk 图片元素九宫格拉伸）。
     edge=所在底色：圆角外面直接涂成这个颜色、边缘按它做抗锯齿，整张图不透明——重绘最快
     （带半透明像素的图每次重绘都要和底下混合，界面会明显变慢）。edge=None 时圆角外面透明。
-    bottom=(颜色, 粗细)：底部画一条横线。"""
+    bottom=(颜色, 粗细)：底部画一条横线。
+    图形上下、左右对称：只算左上四分之一，其余镜像，启动时画几十张底图也很快。"""
     def rgb(c):
         return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
-    f, b = rgb(fill), rgb(border)
+    f, b, e = rgb(fill), rgb(border), (rgb(edge) if edge else None)
+    bot = rgb(bottom[0]) if bottom else None
+    cache = {}
+
+    def pixel(xx, yy):
+        cx, cy = xx + 0.5, yy + 0.5
+        qx, qy = abs(cx - w / 2) - (w / 2 - r), abs(cy - h / 2) - (h / 2 - r)
+        out = (max(qx, 0) ** 2 + max(qy, 0) ** 2) ** 0.5 + min(max(qx, qy), 0) - r if r > 0 else \
+            max(abs(cx - w / 2) - w / 2, abs(cy - h / 2) - h / 2)
+        inside = max(0.0, min(1.0, 0.5 - out))
+        k = max(0.0, min(1.0, out + bw + 0.5)) if bw > 0 else 0.0
+        key = (round(inside, 3), round(k, 3))
+        px_ = cache.get(key)
+        if px_ is None:
+            col = tuple(round(p + (q - p) * k) for p, q in zip(f, b))
+            if e:
+                px_ = bytes(round(p + (q - p) * inside) for p, q in zip(e, col)) + b"\xff"
+            else:
+                px_ = bytes(col) + bytes((round(255 * inside),))
+            cache[key] = px_
+        return px_
+    hw, hh = (w + 1) // 2, (h + 1) // 2
+    quarter = [[pixel(xx, yy) for xx in range(hw)] for yy in range(hh)]
     rows = []
     for yy in range(h):
-        row = bytearray()
-        for xx in range(w):
-            cx, cy = xx + 0.5, yy + 0.5
-            qx, qy = abs(cx - w / 2) - (w / 2 - r), abs(cy - h / 2) - (h / 2 - r)
-            out = (max(qx, 0) ** 2 + max(qy, 0) ** 2) ** 0.5 + min(max(qx, qy), 0) - r if r > 0 else \
-                max(abs(cx - w / 2) - w / 2, abs(cy - h / 2) - h / 2)
-            inside = max(0.0, min(1.0, 0.5 - out))
-            k = max(0.0, min(1.0, out + bw + 0.5)) if bw > 0 else 0.0
-            col = tuple(round(p + (q - p) * k) for p, q in zip(f, b))
-            if bottom and yy >= h - bottom[1]:
-                col = rgb(bottom[0])
-            if edge:
-                e = rgb(edge)
-                row += bytes(round(p + (q - p) * inside) for p, q in zip(e, col)) + b"\xff"
-            else:
-                row += bytes(col) + bytes((round(255 * inside),))
-        rows.append(bytes(row))
+        q = quarter[yy if yy < hh else h - 1 - yy]
+        row = q + q[: w - hw][::-1]
+        if bot and yy >= h - bottom[1]:
+            row = [bytes(bot) + b"\xff"] * w
+        rows.append(b"".join(row))
     img.configure(data=_png_rgba(w, h, rows), format="png", width=w, height=h)
 
 
@@ -454,7 +465,6 @@ class App:
         root.report_callback_exception = self._on_tk_error   # 界面里的出错写进日志（以前会被悄悄吞掉）
         rotated = core.rotate_file(LOG_PATH)               # 日志超过 5 MB 自动换新文件，保留 3 份旧的
         self.log_file = open(LOG_PATH, "a", encoding="utf-8")
-        cleaned = core.clean_debug()                       # 出错截图只留 30 天内、最多 200 个
         self.settings = load_settings()
         self.sched = sp.normalize(self.settings.get("schedule"))
         self.fav_dirs = [d for d in (self.settings.get("fav_dirs") or []) if isinstance(d, str) and d.strip()]
@@ -479,19 +489,36 @@ class App:
         self._show_window()
         if rotated:
             self._append_log("日志文件超过 5 MB，旧日志已改名为「影子科技下载器.log.1」")
-        if cleaned:
-            self._append_log(f"已清理 debug 文件夹里 {cleaned} 个过期的出错截图 / 页面文件（保留 30 天内）")
         if MIGRATED:
             self._append_log(f"设置、保存的账号、记住的登录等已搬到数据文件夹 {DATA_DIR}，"
                              f"以后卸载重装也不会丢（{'、'.join(MIGRATED)}）")
         if selftest:
             return
         self._handle_cli()
+        threading.Thread(target=self._startup_chores, daemon=True).start()
         self.root.after(400, self._check_dir_on_start)
         if not self.exit_when_done:
             self.root.after(1500, self._refresh_windows_task)
         self._pump()
         root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _startup_chores(self):
+        """窗口出来以后在后台做的事，不耽误打开界面：
+        清理过期的出错截图；稍等一会再预先导入「数据处理」要用的 pandas 等库，第一次点开那一页就不用等。"""
+        try:
+            cleaned = core.clean_debug()                   # 出错截图只留 30 天内、最多 200 个
+            if cleaned:
+                self.msg_q.put(("log", f"已清理 debug 文件夹里 {cleaned} 个过期的出错截图 / 页面文件（保留 30 天内）"))
+        except Exception:
+            pass
+        if self.exit_when_done:
+            return
+        time.sleep(2.0)                                    # 先让界面响应鼠标键盘，再在后台慢慢导入
+        try:
+            import fpf.gui  # noqa: F401
+            import fpf.pipeline  # noqa: F401
+        except Exception:
+            pass                                           # 真点开时会再导入并显示错误
 
     def _refresh_windows_task(self):
         """换了程序位置（例如装到新文件夹、从单个 exe 换成安装版）后，让 Windows 计划任务指向现在这个程序。"""
@@ -619,10 +646,11 @@ class App:
         style = ttk.Style()
         if "clam" in style.theme_names():
             style.theme_use("clam")             # 能改颜色的主题（界面配色见 _apply_palette）
+        # Windows 上不列举全部字体（字体多的电脑要零点几秒）：雅黑和 Consolas 是 Windows 自带的
+        fams = set() if sys.platform.startswith("win") else set(tkfont.families(self.root))
         if sys.platform.startswith("win"):
             family = "Microsoft YaHei UI"
         else:
-            fams = set(tkfont.families(self.root))
             family = next((f for f in ("PingFang SC", "Noto Sans CJK SC", "WenQuanYi Zen Hei") if f in fams),
                           tkfont.nametofont("TkDefaultFont").actual("family"))
         for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
@@ -631,9 +659,9 @@ class App:
             except Exception:
                 pass
         self.family = family
-        fams = set(tkfont.families(self.root))
-        self.mono = next((f for f in ("Consolas", "Cascadia Mono", "WenQuanYi Zen Hei Mono", "Noto Sans Mono CJK SC")
-                          if f in fams), "TkFixedFont")
+        self.mono = "Consolas" if sys.platform.startswith("win") else next(
+            (f for f in ("Consolas", "Cascadia Mono", "WenQuanYi Zen Hei Mono", "Noto Sans Mono CJK SC") if f in fams),
+            "TkFixedFont")
         self.zoom = min(max(float(self.settings.get("zoom", 1.0) or 1.0), 0.7), 1.6)
         self._fonts = {}
 
@@ -1340,8 +1368,9 @@ class App:
                   wraplength=self.px(480), justify="left").pack(anchor="w")
         r = ttk.Frame(f)
         r.pack(anchor="w", pady=(8, 0))
-        import yz_update
-        if yz_update.app_root():                   # 安装版 / 文件夹版才能小更新；源码运行用 git pull
+        # 安装版 / 文件夹版才能小更新；源码运行用 git pull。
+        # 这里自己判断（同 yz_update.app_root），不导入 yz_update：它会连带导入网络相关的库，拖慢启动
+        if getattr(sys, "frozen", False) and os.path.isdir(os.path.join(os.path.dirname(sys.executable), "app")):
             self.update_btn = ttk.Button(r, text="检查更新", command=self._check_update)
             self.update_btn.pack(side="left", padx=(0, 8))
         ttk.Button(r, text="打开数据文件夹", command=lambda: _open_path(DATA_DIR)).pack(side="left")

@@ -29,16 +29,10 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-# 显式导入 Chrome/Edge 模块：新版 selenium 是延迟导入，PyInstaller 打包时扫描不到
-from selenium.webdriver.chrome.webdriver import WebDriver as ChromeDriver
-from selenium.webdriver.chrome.options import Options as ChromeOptions
-from selenium.webdriver.chrome.service import Service as ChromeService
-from selenium.webdriver.edge.webdriver import WebDriver as EdgeDriver
-from selenium.webdriver.edge.options import Options as EdgeOptions
-from selenium.webdriver.edge.service import Service as EdgeService
+# By / Keys / 异常类很轻，直接导入；浏览器驱动、ActionChains、Select 会连带导入 selenium 的
+# 整套 webdriver（约占启动时导入时间的七成），改成第一次用到时才导入（见 _sel），打开界面更快。
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.common.action_chains import ActionChains
 from selenium.common.exceptions import (
     TimeoutException,
     ElementClickInterceptedException,
@@ -48,6 +42,40 @@ from selenium.common.exceptions import (
     InvalidSessionIdException,
     WebDriverException,
 )
+
+
+
+@functools.lru_cache(maxsize=None)
+def _sel(kind):
+    """第一次启动浏览器时才导入的 selenium 类。导入语句写全，PyInstaller 打包时照样能扫描到。"""
+    if kind == "chrome":
+        from selenium.webdriver.chrome.webdriver import WebDriver
+        from selenium.webdriver.chrome.options import Options
+        from selenium.webdriver.chrome.service import Service
+        return WebDriver, Options, Service
+    if kind == "edge":
+        from selenium.webdriver.edge.webdriver import WebDriver
+        from selenium.webdriver.edge.options import Options
+        from selenium.webdriver.edge.service import Service
+        return WebDriver, Options, Service
+    if kind == "actions":
+        from selenium.webdriver.common.action_chains import ActionChains as _AC
+        return _AC
+    if kind == "select":
+        from selenium.webdriver.support.ui import Select as _S
+        return _S
+    raise ValueError(kind)
+
+
+def ActionChains(driver, *args, **kwargs):
+    """同 selenium 的 ActionChains（用到时才导入）。"""
+    return _sel("actions")(driver, *args, **kwargs)
+
+
+def Select(element):
+    """同 selenium 的 Select（用到时才导入）。"""
+    return _sel("select")(element)
+
 
 # =====================================================================
 # 运行开关（界面版挂接；命令行模式不受影响）
@@ -1063,7 +1091,7 @@ _UA_CACHE = {}
 
 
 def _build_options(kind, binary, download_dir, user_agent=None, profile_dir=None):
-    options = ChromeOptions() if kind == "chrome" else EdgeOptions()
+    options = _sel(kind)[1]()
     options.binary_location = binary
     options.page_load_strategy = "eager"     # DOM 就绪即继续，关键交互都有显式等待
     options.add_experimental_option("prefs", {
@@ -1101,7 +1129,7 @@ def _build_options(kind, binary, download_dir, user_agent=None, profile_dir=None
 
 
 def _service(kind, path=None):
-    Service = ChromeService if kind == "chrome" else EdgeService
+    Service = _sel(kind)[2]
     svc = Service(executable_path=path) if path else Service()
     if os.name == "nt":
         try:
@@ -1126,7 +1154,7 @@ def _account_root():
 
 def _launch_once(kind, binary, download_dir, user_agent, profile):
     options = _build_options(kind, binary, download_dir, user_agent, profile)
-    cls = ChromeDriver if kind == "chrome" else EdgeDriver
+    cls = _sel(kind)[0]
     try:
         return cls(service=_service(kind), options=options)
     except Exception as e:
