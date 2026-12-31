@@ -891,7 +891,19 @@ class App:
                       fieldbackground=[("readonly", P), ("disabled", "#F3F4F5")],
                       foreground=[("disabled", C["faint"])])
         style.configure("TCombobox", bordercolor=P, arrowsize=self.px(12))   # 下拉箭头融进圆角框里
-        style.map("TCombobox", bordercolor=[("focus", P)])
+        # 选中文字的底色：clam 默认失去焦点时是深灰色块（下拉选完后整段文字被灰底盖住）。
+        # 只读下拉框不显示选中底色；可输入的下拉框在输入时用浅绿色，离开后不显示
+        style.map("TCombobox", bordercolor=[("focus", P)],
+                  selectbackground=[("readonly", P), ("focus", C["select"]), ("!focus", P)],
+                  selectforeground=[("readonly", T), ("focus", T), ("!focus", T)])
+        style.map("TEntry", selectbackground=[("focus", C["select"]), ("!focus", P)],
+                  selectforeground=[("focus", T), ("!focus", T)])
+        style.map("TSpinbox", selectbackground=[("focus", C["select"]), ("!focus", P)],
+                  selectforeground=[("focus", T), ("!focus", T)])
+        if not getattr(self, "_cb_clear_bound", False):        # 选完后顺手清掉选中状态
+            self.root.bind_class("TCombobox", "<<ComboboxSelected>>",
+                                 lambda e: e.widget.after_idle(e.widget.selection_clear), add="+")
+            self._cb_clear_bound = True
         # 页签：最上面一层灰底，选中的白色；下载功能页签选中时绿色字
         style.configure("Main.TNotebook", background=W, bordercolor=W, lightcolor=W, darkcolor=W, tabmargins=0,
                         borderwidth=0)
