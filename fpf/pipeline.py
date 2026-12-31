@@ -246,6 +246,9 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
 
     # ---------------- 导出 ----------------
     written = None
+    if callable(out_path):                   # 自动命名：按处理结果（日期范围等）定文件名
+        out_path = out_path(df)
+        df.attrs["out_base"] = out_path
     if out_path:
         rep.h1("导出")
         with rep.step(f"写出 {fmt}") as st:
@@ -296,6 +299,44 @@ def run_pipeline(files: list[str], task: str = "sow", process: bool = True,
     return df, written
 
 
+# 自动命名用的日期列（按顺序找，取所有找到的列里最早、最晚的日期）
+_DATE_COLS = {
+    "transfer": ["转移时间", "转移日期"],
+    "archive": ["导出日期"],
+}
+
+
+def auto_out_name(task: str, df: pd.DataFrame, options: dict | None = None, process: bool = True) -> str:
+    """自动命名（不含文件夹和扩展名）：功能_内容_最早日期-最晚日期，如
+        母猪综合查询_分娩_20250101-20251231、猪只转移_20250101-20250331、遗传性状_合并
+    日期按处理结果里的日期列算；没有日期列（遗传性状等）就不加日期。"""
+    options = options or {}
+    tk = TASKS[task]
+    parts = [tk.default_out.split("_")[0]]
+    if task == "sow":
+        dt = options.get("data_type") or "all"
+        parts.append("全部" if dt == "all" else dt)
+        cols = (["配种日期", "分娩日期", "断奶日期"] if dt == "all" else [f"{dt}日期"])
+        cols += [f"{c[:2]}信息_{c}" for c in cols]                 # 只读取不处理时的原始列名
+    else:
+        cols = list(_DATE_COLS.get(task, []))
+        if task in ("genetic", "ebv", "pedigree"):           # 这三种本来就只合并
+            parts.append("合并")
+    if not process and "合并" not in parts:
+        parts.append("原始合并")                              # 勾了「只读取合并, 不处理」
+    lo = hi = None
+    for c in cols:
+        if c in df.columns:
+            v = pd.to_datetime(df[c], errors="coerce").dropna()
+            if len(v):
+                lo = v.min() if lo is None else min(lo, v.min())
+                hi = v.max() if hi is None else max(hi, v.max())
+    if lo is not None:
+        a, b = lo.strftime("%Y%m%d"), hi.strftime("%Y%m%d")
+        parts.append(a if a == b else f"{a}-{b}")
+    return "_".join(parts)
+
+
 def export_path(out_path: str, fmt: str) -> str:
     """导出文件的完整路径(补上扩展名), 和 export_data 的规则一致。"""
     ext = EXPORT_FORMATS[fmt.lower()]
@@ -317,14 +358,21 @@ def _run_split_by_type(files, task, out_path, fmt, rep, t0, options, **kw):
     order = sorted(groups, key=lambda k: (_TYPE_ORDER.get(k, 2), k))
     rep.info(f"按转移类型分别合并: " + "、".join(f"{k} {len(groups[k])} 个文件" for k in order))
     stem = ext = None
-    if out_path:
+    namer = out_path if callable(out_path) else None   # 自动命名：每组按自己的数据定名，再加 _转入 / _转出
+    if out_path and not namer:
         stem, ext = os.path.splitext(export_path(out_path, fmt))
         stem = re.sub(r"_(转入|转出)$", "", stem)            # 输出名本来就以 _转入 / _转出 结尾时不重复加
     dfs, written_all, alerts, unread = [], [], [], []
     for k in order:
         rep.h1(f"{TASKS[task].name}（{k}）")
+        if namer:
+            def target(d, k=k):
+                st_, ex_ = os.path.splitext(export_path(namer(d), fmt))
+                return f"{st_}_{k}{ex_}"
+        else:
+            target = f"{stem}_{k}{ext}" if stem else None
         df, w = run_pipeline(groups[k], task=task, options=dict(options), fmt=fmt, log=rep,
-                             out_path=f"{stem}_{k}{ext}" if stem else None,
+                             out_path=target,
                              baseline_key=f"{task}_{k}", **kw)
         dfs.append(df)
         if w:
@@ -332,8 +380,12 @@ def _run_split_by_type(files, task, out_path, fmt, rep, t0, options, **kw):
         alerts += [f"{k}：{a}" for a in df.attrs.get("schema_alerts") or []]
         unread += list(df.attrs.get("unread") or [])
     out = pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame()
+    if namer and not out.empty:
+        base = export_path(namer(out), fmt)
+    else:
+        base = (stem + ext) if stem else None
     out.attrs.update(written_all=written_all, schema_alerts=alerts, unread=unread,
-                     out_base=(stem + ext) if stem else None)   # 不带 _转入 / _转出 的输出名：界面回填、日志用它
+                     out_base=base)   # 不带 _转入 / _转出 的输出名：界面回填、日志用它
     return out, (written_all[0] if written_all else None)
 
 

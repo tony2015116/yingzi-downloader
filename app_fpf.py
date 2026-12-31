@@ -25,6 +25,21 @@ AFTER_KINDS = {"report": "sow", "transfer": "transfer", "sow": "archive",
 # 只合并、不清洗的三种：文件名前缀 → 按文件名第几段分组（None = 不分组）
 _MERGE_ONLY = {"genetic": ("遗传性状", 1), "ebv": ("育种值", 1), "pedigree": ("系谱", None)}
 AFTER_HINT = "下载后整理成 R 文件（.rds）"
+FORMAT_NAMES = {"rds": "R 文件（.rds）", "csv": "CSV 文件（.csv）"}     # 和 fpf.pipeline.EXPORT_FORMATS 对应
+
+
+def after_format(kind, cfg=None):
+    """「下载后整理」用的导出格式 = 「数据处理」页里这个功能选的格式（rds / csv）。不导入 pandas。"""
+    task = AFTER_KINDS.get(kind)
+    t = (cfg if cfg is not None else load_cfg()).get(task) or {}
+    fmt = t.get("format", "rds") if isinstance(t, dict) else "rds"
+    return fmt if fmt in FORMAT_NAMES else "rds"
+
+
+def after_label(kind, cfg=None):
+    """勾选框文字，如「下载后整理成 CSV 文件（.csv）」；遗传性状 / 育种值 / 系谱只合并，写「合并成」。"""
+    verb = "合并成" if AFTER_KINDS.get(kind) in _MERGE_ONLY else "整理成"
+    return f"下载后{verb} {FORMAT_NAMES[after_format(kind, cfg)]}"
 
 
 def load_cfg():
@@ -85,6 +100,10 @@ class ProcessPage:
         self.app, self.root = app, app.root
         self.ui = _Scale(app)
         fg.UI = self.ui
+        pal = getattr(app, "theme_fpf", None)            # 下载器的「外观」（浅色 / 深色）
+        if pal:
+            fg.PALETTE.update({k: v for k, v in pal.items() if k != "log"})
+            fg.LogView.COLORS = dict(pal["log"])
         self._fonts = [tkfont.Font(root=self.root, name=fg.MONO, family=app.mono, exists=False),
                        tkfont.Font(root=self.root, name=fg.MONO_BOLD, family=app.mono, weight="bold", exists=False)]
         self.set_zoom(app.zoom)
@@ -134,6 +153,12 @@ class ProcessPage:
         except Exception:
             pass
         self.cfg = data
+        refresh = getattr(self.app, "refresh_after_labels", None)
+        if refresh:                                # 导出格式改了，下载页「下载后整理成 … 文件」跟着变
+            try:
+                refresh(data)
+            except Exception:
+                pass
         try:                                       # 先写临时文件再替换：下载线程同时读也不会读到半个文件
             tmp = CONFIG_PATH + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
@@ -144,6 +169,11 @@ class ProcessPage:
 
     def busy(self):
         return any(t.running for t in self.tabs.values())
+
+
+def fg_palette():
+    import fpf.gui as fg
+    return fg.PALETTE
 
 
 def _tk_vars(obj):
@@ -212,7 +242,7 @@ class AliasTab:
         for col, title in (("canon", "标准列名"), ("alias", "也认作这一列"), ("src", "来源")):
             self.tree.heading(col, text=title, anchor="w")
         page.ui.register_tree(self.tree, {"canon": 260, "alias": 320, "src": 90})
-        self.tree.tag_configure("builtin", foreground="#888888")
+        self.tree.tag_configure("builtin", foreground=fg_palette()["dim"])
         self.tree.grid(row=0, column=0, sticky="nsew")
         sb = ttk.Scrollbar(box, orient="vertical", command=self.tree.yview)
         sb.grid(row=0, column=1, sticky="ns")

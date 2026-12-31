@@ -41,6 +41,7 @@ import traceback
 import subprocess
 
 import yz_core as core
+import yz_theme
 DOCS_URL = "https://mguo.dpdns.org/yingzi-downloader/"      # 使用说明网站（仓库 docs/ 文件夹，GitHub Pages）
 import schedule_plan as sp
 import task_report as rp
@@ -112,26 +113,25 @@ def dir_usable(path):
 
 STATE_TEXT = {"wait": "○  等待", "start": "◐  下载中", "ok": "✔  完成", "empty": "–  无数据", "fail": "✘  失败",
               "stopped": "■  已停止", "cancel": "·  未执行", "skip": "↷  已存在·跳过"}
-STATE_COLOR = {"wait": "#5B6570", "start": "#9A5B00", "ok": "#0F7A3C", "empty": "#7A5D00", "fail": "#B42318",
-               "stopped": "#B54708", "cancel": "#6B7280", "skip": "#1F6F8B"}
-# 运行日志文字颜色（和任务列表的状态色同一套）
-LOG_COLOR = {"ok": "#0F7A3C", "err": "#B42318", "warn": "#9A5B00", "head": "#1F6F8B"}
-# 任务列表整行底色：一眼看出哪些完成、哪些失败（等待中的不上色）
-STATE_BG = {"start": "#FFF4D6", "ok": "#E8F5EC", "empty": "#FBF6E2", "fail": "#FDE8E7",
-            "stopped": "#FFEFE0", "cancel": "#F1F2F4", "skip": "#E8F2F6"}
+# 配色（浅色 / 深色两套见 yz_theme；启动时 apply_theme 按设置把选中的一套填进这些字典）
+STATE_COLOR = dict(yz_theme.LIGHT["STATE_COLOR"])     # 任务状态的字色
+LOG_COLOR = dict(yz_theme.LIGHT["LOG_COLOR"])         # 日志里各类消息的颜色
+STATE_BG = dict(yz_theme.LIGHT["STATE_BG"])           # 任务行按状态着色的底色
+C = dict(yz_theme.LIGHT["C"])
+THEME = {"name": "light", "CHECK": yz_theme.LIGHT["CHECK"], "ROUND": yz_theme.LIGHT["ROUND"],
+         "PILL": yz_theme.LIGHT["PILL"], "FPF": yz_theme.LIGHT["FPF"]}
 
-# 配色
-C = {
-    # 浅灰窗口 + 白色内容区 + 绿色强调（与 v1.8 界面设计稿一致）
-    "window": "#F2F4F3", "page": "#FFFFFF", "card_border": "#E3E7E5", "seg": "#EEF1EF", "foot": "#FAFBFA", "card": "#FFFFFF", "head": "#F6F7F8", "field": "#FFFFFF",
-    "border": "#DDE1E5", "line": "#C9CED3",
-    "text": "#1F2328", "label": "#4B5560", "muted": "#5B6570", "faint": "#A7ADB3",
-    "accent": "#0F7A3C", "accent_hover": "#0A6431", "accent_soft": "#EAF5EE", "accent_text": "#0F7A3C",
-    "strip": "#F4F8F5", "strip_border": "#D3E6D9", "dark": "#1F2328", "dark_hover": "#3A4048",
-    "danger": "#C42B1C", "danger_soft": "#FDECEC",
-    "stripe": "#F8FAF9", "select": "#D9EFE1",
-    "log_bg": "#FAFBFB", "log_fg": "#1F2328", "log_time": "#8A939C",
-}
+
+def apply_theme(name):
+    """换成 light / dark 配色（要在搭界面之前调用：控件的颜色是创建时定的）。"""
+    t = yz_theme.THEMES.get(name, yz_theme.LIGHT)
+    for d, key in ((C, "C"), (STATE_COLOR, "STATE_COLOR"), (LOG_COLOR, "LOG_COLOR"), (STATE_BG, "STATE_BG")):
+        d.clear()
+        d.update(t[key])
+    THEME.update(name=name if name in yz_theme.THEMES else "light", CHECK=t["CHECK"], ROUND=t["ROUND"],
+                 PILL=t["PILL"], FPF=t["FPF"])
+
+
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -220,7 +220,7 @@ def card_image(img, r, sh, fill, border, bg):
             # 阴影：向下偏 1 像素，往外慢慢变淡
             d = dist(0, max(1, sh // 3))
             a = 0.10 * max(0.0, 1 - max(d, 0) / sh) ** 2 if sh else 0.0
-            col = _mix(bg, "#1F2A24", round(a, 3))
+            col = _mix(bg, C["shadow"], round(a * C.get("shadow_alpha", 0.10) / 0.10, 3))
             inside = max(0.0, min(1.0, 0.5 - out))
             if inside > 0:
                 face = _mix(fill, border, round(max(0.0, min(1.0, out + 1.5)), 2))
@@ -466,6 +466,11 @@ class App:
         rotated = core.rotate_file(LOG_PATH)               # 日志超过 5 MB 自动换新文件，保留 3 份旧的
         self.log_file = open(LOG_PATH, "a", encoding="utf-8")
         self.settings = load_settings()
+        self.theme_choice = self.settings.get("theme", "light")
+        if self.theme_choice not in yz_theme.CHOICES:
+            self.theme_choice = "light"
+        apply_theme(yz_theme.resolve(self.theme_choice))     # 先定配色再搭界面
+        self.theme_fpf = THEME["FPF"]                       # 数据处理页（fpf.gui）用的配色
         self.sched = sp.normalize(self.settings.get("schedule"))
         self.fav_dirs = [d for d in (self.settings.get("fav_dirs") or []) if isinstance(d, str) and d.strip()]
         saved = self.settings.get("lists") or {}
@@ -628,6 +633,8 @@ class App:
         except tk.TclError:
             pass
         self.root.deiconify()
+        if THEME["name"] == "dark":
+            yz_theme.dark_title_bar(self.root)            # Windows 标题栏也变深色
         try:
             self.root.update_idletasks()
             self.root.update()
@@ -678,24 +685,14 @@ class App:
 
         self._apply_palette(style)
 
-    CHECK_STYLES = {  # 名字: (勾选, 底色, 边框)
-        "off": (False, "#FFFFFF", "#A7ADB3"), "hover": (False, "#FFFFFF", "#0F7A3C"),
-        "on": (True, "#0F7A3C", "#0F7A3C"),
-        "dis_off": (False, "#F3F4F5", "#D0D4D8"), "dis_on": (True, "#A9CDB6", "#A9CDB6"),
-    }
+    # 勾选框、圆角按钮的颜色跟着主题（yz_theme 里的 CHECK / ROUND）
+    @property
+    def CHECK_STYLES(self):
+        return THEME["CHECK"]
 
-    # 圆角底图：名字 -> (底色, 边框色)；每种按钮的 (普通, 悬停, 按下, 不可用)
-    ROUND_SETS = {
-        "btn": [("#FFFFFF", "#D5DAD7"), ("#F4F6F5", "#C4CBC7"), ("#E9ECEB", "#BFC7C2"), ("#F4F5F5", "#E3E6E4")],
-        "accent": [("#0F7A3C", "#0F7A3C"), ("#0B6A33", "#0B6A33"), ("#095C2C", "#095C2C"), ("#B9C9BF", "#B9C9BF")],
-        "dark": [("#1F2328", "#1F2328"), ("#3A4048", "#3A4048"), ("#2A2F35", "#2A2F35"), ("#B9BEC3", "#B9BEC3")],
-        "danger": [("#FFFFFF", "#F0C7C3"), ("#FDF1F0", "#E9AFA9"), ("#FBE4E2", "#E39E97"), ("#F4F5F5", "#E3E6E4")],
-        "chip": [("#F2F4F3", "#F2F4F3"), ("#E7EBE9", "#E7EBE9"), ("#DDE3E0", "#DDE3E0"), ("#F4F5F5", "#F4F5F5")],
-        "chipon": [("#E8F5EC", "#E8F5EC"), ("#DDF0E4", "#DDF0E4"), ("#D2EADB", "#D2EADB"), ("#F4F5F5", "#F4F5F5")],
-        "seg": [("#EEF1EF", "#EEF1EF"), ("#E4E8E6", "#E4E8E6"), ("#DCE1DE", "#DCE1DE"), ("#EEF1EF", "#EEF1EF")],
-        "segon": [("#FFFFFF", "#E0E5E2"), ("#FFFFFF", "#D5DBD7"), ("#FFFFFF", "#D5DBD7"), ("#FFFFFF", "#E0E5E2")],
-        "field": [("#FFFFFF", "#D5DAD7"), ("#FFFFFF", "#0F7A3C"), ("#FFFFFF", "#0F7A3C"), ("#F4F5F5", "#E3E6E4")],
-    }
+    @property
+    def ROUND_SETS(self):
+        return THEME["ROUND"]
 
     def _make_round_elements(self, style):
         """圆角按钮 / 输入框 / 下划线页签：用代码画的图片做 ttk 元素（九宫格拉伸），替换 clam 的方角边框。"""
@@ -747,9 +744,8 @@ class App:
         py = max(1, round(self.px(2)))
         pr = (line + 2 * py + 1) // 2                                   # 半径 = 胶囊高度的一半
         self._pill_pad = (2, py - pr)                                   # 九宫格边框已占 pr，文字往回收
-        pills = {"Pill": ("#EEF1EF", C["page"]), "PillOk": ("#E8F5EC", C["page"]),
-                 "PillSkip": ("#E8F2F6", C["page"]), "PillFail": ("#FDE8E7", C["page"]),
-                 "PillRun": ("#FFF4D6", C["page"]), "HeadChip": (C["accent_soft"], C["page"])}
+        pills = {k: (fill, C["page"]) for k, (fill, _fg) in THEME["PILL"].items()}
+        pills["HeadChip"] = (C["accent_soft"], C["page"])
         for name, (fill, edge) in pills.items():
             im = tk.PhotoImage(master=self.root)
             rounded_image(im, 2 * pr + 4, 2 * pr + 1, pr, fill, fill, bw=0, edge=edge)
@@ -776,8 +772,8 @@ class App:
         # 下划线页签：普通是白底，选中时底部一条绿色粗线
         tab_n, tab_s, tab_h = (tk.PhotoImage(master=self.root) for _ in range(3))
         th = max(3, round(self.px(3)))
-        for im, col, bot in ((tab_n, "#FFFFFF", None), (tab_h, "#F7F9F8", None),
-                             (tab_s, "#FFFFFF", (C["accent"], th))):       # 页签底图没有透明像素，直接画大
+        for im, col, bot in ((tab_n, C["page"], None), (tab_h, C["tab_hover"], None),
+                             (tab_s, C["page"], (C["accent"], th))):       # 页签底图没有透明像素，直接画大
             im.configure(width=140, height=th + 44)
             im.put(col, to=(0, 0, 140, th + 44))
             if bot:
@@ -811,6 +807,16 @@ class App:
             ("Notebook.padding", {"side": "top", "sticky": "nswe", "children": [
                 ("Notebook.label", {"side": "top", "sticky": ""})]})]})])
         style.layout("Main.TNotebook.Tab", [])                       # 最上面三页改由页头的分段按钮切换
+        # 分隔线：clam 的分隔线按底色画立体边，深色时是一条亮线，改成一像素的纯色线
+        sep = tk.PhotoImage(master=self.root, width=4, height=4)
+        sep.put(C["border"], to=(0, 0, 4, 4))
+        self._round["sep"] = [sep]
+        try:
+            style.element_create("Yz.sep", "image", sep, sticky="nsew", width=1, height=1)
+        except tk.TclError:
+            pass
+        for orient in ("Horizontal", "Vertical"):
+            style.layout(f"{orient}.TSeparator", [("Yz.sep", {"sticky": "nswe"})])
         self._round_done = True
 
     def _make_check_images(self):
@@ -832,8 +838,25 @@ class App:
         self.root.option_add("*TCombobox*Listbox.font", F(9))
         self.root.option_add("*TCombobox*Listbox.selectBackground", C["select"])
         self.root.option_add("*TCombobox*Listbox.selectForeground", T)
+        self.root.option_add("*TCombobox*Listbox.background", C["field"])
+        self.root.option_add("*TCombobox*Listbox.foreground", T)
+        for cls in ("Text", "Listbox"):                 # 普通 Tk 文本框 / 列表（含数据处理页里的）跟着主题
+            self.root.option_add(f"*{cls}.background", C["field"])
+            self.root.option_add(f"*{cls}.foreground", T)
+            self.root.option_add(f"*{cls}.selectBackground", C["select"])
+            self.root.option_add(f"*{cls}.selectForeground", T)
+        self.root.option_add("*Text.insertBackground", T)
+        for cls in ("Text", "Listbox"):                 # 平的细边框（默认的立体凹边在深色下是一圈亮边）
+            self.root.option_add(f"*{cls}.highlightBackground", B)
+            self.root.option_add(f"*{cls}.highlightColor", A)
+            self.root.option_add(f"*{cls}.relief", "flat")
+            self.root.option_add(f"*{cls}.borderWidth", 0)
+            self.root.option_add(f"*{cls}.highlightThickness", 1)
+        self.root.option_add("*Toplevel.background", C["page"])
+        self.root.option_add("*Menu.background", C["page"])
+        self.root.option_add("*Menu.foreground", T)
         style.configure(".", font=F(9), background=P, foreground=T, bordercolor=L, lightcolor=P, darkcolor=P,
-                        troughcolor="#E3E6E9", focuscolor=A, selectbackground=C["select"], selectforeground=T,
+                        troughcolor=C["trough"], focuscolor=A, selectbackground=C["select"], selectforeground=T,
                         fieldbackground=P, insertcolor=T, arrowcolor=M)
         for w in ("TLabel", "TButton", "TCheckbutton", "TRadiobutton", "TEntry", "TCombobox", "TSpinbox",
                   "TLabelframe.Label", "TNotebook.Tab"):
@@ -847,9 +870,9 @@ class App:
         style.configure("TButton", padding=(6, 0), foreground=T, background=P, width=0)
         # 背景色只用于圆角外面，不随状态变（clam 默认禁用 / 按下时会换成灰色，四角就露出方块）
         style.map("TButton", foreground=[("disabled", C["faint"])], background=[], lightcolor=[], darkcolor=[])
-        style.configure("Accent.TButton", foreground="#FFFFFF", font=F(9, "bold"), padding=(8, 1))
-        style.map("Accent.TButton", foreground=[("disabled", "#FFFFFF")])
-        style.configure("Big.Accent.TButton", foreground="#FFFFFF", font=F(10, "bold"), padding=(14, 2))
+        style.configure("Accent.TButton", foreground=C["on_accent"], font=F(9, "bold"), padding=(8, 1))
+        style.map("Accent.TButton", foreground=[("disabled", C["on_accent"] if THEME["name"] == "light" else C["faint"])])
+        style.configure("Big.Accent.TButton", foreground=C["on_accent"], font=F(10, "bold"), padding=(14, 2))
         style.configure("Danger.TButton", foreground=C["danger"], padding=(6, 0))
         style.map("Danger.TButton", foreground=[("disabled", C["faint"])])
         style.configure("Zoom.TButton", padding=(0, 0), width=-2)
@@ -882,13 +905,13 @@ class App:
         for w in ("TCheckbutton", "TRadiobutton"):
             style.configure(w, background=P, indicatorbackground=P, indicatorforeground=A,
                             upperbordercolor=L, lowerbordercolor=L)
-            style.map(w, background=[("active", P)], indicatorbackground=[("disabled", "#F3F4F5")],
+            style.map(w, background=[("active", P)], indicatorbackground=[("disabled", C["disabled_bg"])],
                       foreground=[("disabled", C["faint"])])
         for w in ("TEntry", "TCombobox", "TSpinbox"):
             style.configure(w, fieldbackground=P, background=P, bordercolor=L, lightcolor=P, darkcolor=P,
                             arrowcolor=M, padding=(2, -2))   # 圆角边框已占 r+1 像素
             style.map(w, bordercolor=[("focus", A)], lightcolor=[("focus", P)],
-                      fieldbackground=[("readonly", P), ("disabled", "#F3F4F5")],
+                      fieldbackground=[("readonly", P), ("disabled", C["disabled_bg"])],
                       foreground=[("disabled", C["faint"])])
         style.configure("TCombobox", bordercolor=P, arrowsize=self.px(12))   # 下拉箭头融进圆角框里
         # 选中文字的底色：clam 默认失去焦点时是深灰色块（下拉选完后整段文字被灰底盖住）。
@@ -928,20 +951,20 @@ class App:
         style.configure("TLabelframe.Label", background=P, foreground=T)
         style.configure("TPanedwindow", background=P)
         style.configure("Sash", sashthickness=self.px(8), gripcount=0, background=P, lightcolor=P, bordercolor=P)
-        style.configure("TSeparator", background=B)
+        style.configure("TSeparator", background=B, lightcolor=B, darkcolor=B, bordercolor=B)
         # 表格
         style.configure("Treeview", rowheight=self._row_h(), font=F(9), background=P, fieldbackground=P,
                         foreground=T, bordercolor=B, lightcolor=P, darkcolor=P)
         style.map("Treeview", background=[("selected", C["select"])], foreground=[("selected", T)])
         style.configure("Treeview.Heading", font=F(9, "bold"), background=C["head"], foreground=C["label"],
                         bordercolor=B, lightcolor=C["head"], darkcolor=B, relief="flat", padding=(6, 5))
-        style.map("Treeview.Heading", background=[("active", "#EEF0F2")])
-        style.configure("TScrollbar", background="#E3E6E9", troughcolor=C["head"], bordercolor=C["head"],
-                        lightcolor="#E3E6E9", darkcolor="#E3E6E9", arrowcolor=M, gripcount=0)
-        style.map("TScrollbar", background=[("active", "#D3D8DC")])
-        style.configure("Horizontal.TProgressbar", background=A, troughcolor="#E3E6E9", bordercolor="#E3E6E9",
+        style.map("Treeview.Heading", background=[("active", C["heading_active"])])
+        style.configure("TScrollbar", background=C["scroll"], troughcolor=C["head"], bordercolor=C["head"],
+                        lightcolor=C["scroll"], darkcolor=C["scroll"], arrowcolor=M, gripcount=0)
+        style.map("TScrollbar", background=[("active", C["scroll_active"])])
+        style.configure("Horizontal.TProgressbar", background=A, troughcolor=C["trough"], bordercolor=C["trough"],
                         lightcolor=A, darkcolor=A)
-        style.configure("Accent.Horizontal.TProgressbar", background=A, troughcolor="#E3E6E9", bordercolor="#E3E6E9",
+        style.configure("Accent.Horizontal.TProgressbar", background=A, troughcolor=C["trough"], bordercolor=C["trough"],
                         lightcolor=A, darkcolor=A, thickness=self.px(8))
         style.configure("Log.Vertical.TScrollbar")
         # 文字样式
@@ -952,16 +975,15 @@ class App:
         # 页头
         style.configure("Head.TFrame", background=P)
         style.configure("HeadTitle.TLabel", background=P, font=F(11, "bold"))
-        style.configure("HeadSub.TLabel", background=P, foreground="#6B7570", font=F(8))
+        style.configure("HeadSub.TLabel", background=P, foreground=C["sub"], font=F(8))
         style.configure("HeadChip.TLabel", background=P, foreground=A, padding=self._pill_pad, font=F(8))
         style.configure("Seg.TFrame", background=P)            # 圆角外面是页头的白色
         # 任务数小标签
-        for name, bg, fg in (("Pill", "#EEF1EF", T), ("PillOk", "#E8F5EC", A), ("PillSkip", "#E8F2F6", "#1F6F8B"),
-                             ("PillFail", "#FDE8E7", "#B42318"), ("PillRun", "#FFF4D6", "#9A5B00")):
+        for name, (bg, fg) in THEME["PILL"].items():
             # background 是圆角外面露出来的颜色（= 所在卡片的白色），胶囊本身的颜色在底图里
             style.configure(f"{name}.TLabel", background=P, foreground=fg, padding=self._pill_pad, font=F(8))
         style.configure("CardFoot.TFrame", background=C["foot"])
-        style.configure("CardFoot.TLabel", background=C["foot"], foreground="#6B7570")
+        style.configure("CardFoot.TLabel", background=C["foot"], foreground=C["sub"])
         style.configure("CardTitle.TLabel", font=F(10, "bold"))
         style.configure("Section.TLabel", font=F(10, "bold"))
         style.configure("Stat.TLabel", foreground=M)
@@ -981,7 +1003,7 @@ class App:
         style.configure("Strip.TLabel", background=C["strip"], foreground=T)
         style.configure("StripMuted.TLabel", background=C["strip"], foreground=M)
         style.configure("StripOk.TLabel", background=C["strip"], foreground=A)
-        style.configure("StripSep.TLabel", background=C["strip"], foreground="#C3C9CF")
+        style.configure("StripSep.TLabel", background=C["strip"], foreground=C["strip_sep"])
         style.configure("StripLink.TLabel", background=C["strip"], foreground=A, font=F(9, "bold"))
 
     def _init_collapse(self):
@@ -1192,23 +1214,31 @@ class App:
         self.root.after(200, lambda: messagebox.showwarning(
             "表头有变化",
             "平台导出的表头和以前不同。已按同一列对齐整理，请核对：\n\n" + text
-            + "\n\n哪些文件不同见 .rds 旁边的「文件核对.csv」（有问题的排在最前面），"
+            + "\n\n哪些文件不同见整理结果旁边的「文件核对.csv」（有问题的排在最前面），"
             "具体改了哪些列见「列变化记录.csv」；确认是改名的列可在「数据处理 → 列名对照」里加一条。",
             parent=self.root))
 
-    def _after_check(self, row, kind, text="下载后整理成 R 文件（.rds）"):
-        """「下载后整理成 R 文件」：这个功能的任务下载完，把下载文件夹里所有同类数据（不只是这次下载的）
-        按「数据处理」页里的设置合并整理成 .rds。"""
+    def _after_check(self, row, kind, text=None):
+        """「下载后整理成 R / CSV 文件」：这个功能的任务下载完，把下载文件夹里所有同类数据（不只是这次下载的）
+        按「数据处理」页里的设置合并整理。文字里的格式跟着「数据处理」页这个功能选的导出格式。"""
+        import app_fpf
         if not hasattr(self, "after_vars"):
-            self.after_vars = {}
+            self.after_vars, self.after_checks = {}, {}
         saved = dict(self.settings.get("fpf_after") or {})
         if "sowfile" in saved and "sow" not in saved:                 # v1.3–1.5 把母猪档案记成了 "sowfile"
             saved["sow"] = saved["sowfile"]
         v = tk.BooleanVar(value=bool(saved.get(kind, True)))         # 默认打开
         self.after_vars[kind] = v
-        c = ttk.Checkbutton(row, text=text, variable=v)
+        c = ttk.Checkbutton(row, text=text or app_fpf.after_label(kind), variable=v)
         c.pack(side="right", padx=(0, 16))
+        self.after_checks[kind] = c
         self.lock_widgets.append(c)
+
+    def refresh_after_labels(self, cfg=None):
+        """「数据处理」页改了导出格式时调用：勾选框文字跟着变成 .rds / .csv。"""
+        import app_fpf
+        for kind, c in getattr(self, "after_checks", {}).items():
+            c.configure(text=app_fpf.after_label(kind, cfg))
 
     # ---------------------------------------------------------------- 数据处理页（用到时才加载 pandas）
     def _on_main_tab(self, _e=None):
@@ -1390,6 +1420,45 @@ class App:
         link = ttk.Label(f, text=DOCS_URL, style="Link.TLabel", cursor="hand2")
         link.pack(anchor="w", pady=(8, 0))
         link.bind("<Button-1>", lambda e: self._open_docs())
+        r = ttk.Frame(f)
+        r.pack(anchor="w", pady=(10, 0))
+        ttk.Label(r, text="外观").pack(side="left", padx=(0, 8))
+        names = list(yz_theme.CHOICES.values())
+        self.theme_var = tk.StringVar(value=yz_theme.CHOICES[self.theme_choice])
+        cb = ttk.Combobox(r, textvariable=self.theme_var, values=names, state="readonly", width=8)
+        cb.pack(side="left")
+        cb.bind("<<ComboboxSelected>>", lambda e: self._change_theme())
+        ttk.Label(r, text="（切换后重启软件生效）", style="Hint.TLabel").pack(side="left", padx=(8, 0))
+
+    def _change_theme(self):
+        """外观：浅色 / 深色 / 跟随系统。控件颜色是创建时定的，换主题要重启软件。"""
+        choice = next((k for k, v in yz_theme.CHOICES.items() if v == self.theme_var.get()), "light")
+        if choice == self.theme_choice:
+            return
+        self.theme_choice = choice
+        self._save_settings()
+        if yz_theme.resolve(choice) == THEME["name"]:
+            return                                          # 实际配色没变（如「跟随系统」而系统就是浅色）
+        if self.running or (self.proc and self.proc.busy()):
+            messagebox.showinfo("外观", "已保存。正在下载 / 处理数据，等完成后重新打开软件生效。", parent=self.root)
+            return
+        if messagebox.askyesno("外观", "已保存。需要重启软件才能切换外观，现在重启吗？", parent=self.root):
+            self._restart()
+
+    def _restart(self):
+        """重新打开软件（换外观用）：先存好设置，开新进程，再关掉自己。"""
+        self._save_settings()
+        args = [sys.executable] + (sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv)
+        args = [a for a in args if a != "--run-schedule"]
+        try:
+            kw = {"close_fds": True}
+            if sys.platform.startswith("win"):
+                kw["creationflags"] = 0x00000008 | 0x00000200     # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+            subprocess.Popen(args, cwd=os.getcwd(), **kw)
+        except Exception as e:
+            messagebox.showerror("外观", f"没能自动重启，请手动关闭后重新打开软件。\n\n（{e}）", parent=self.root)
+            return
+        self._on_close()
 
     def _tab_report(self, nb):
         f = ttk.Frame(nb, padding=(6, 14, 6, 2))
@@ -1960,7 +2029,7 @@ class App:
                   style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_genetic)
         b.pack(side="right")
-        self._after_check(row, "genetic", "下载后合并成 R 文件（.rds）")
+        self._after_check(row, "genetic")
         self.lock_widgets.append(b)
         self._g_mode_changed()
         self._g_codes_changed()
@@ -2127,7 +2196,7 @@ class App:
                   style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_ebv)
         b.pack(side="right")
-        self._after_check(row, "ebv", "下载后合并成 R 文件（.rds）")
+        self._after_check(row, "ebv")
         self.lock_widgets.append(b)
         self._e_codes_changed()
 
@@ -2264,7 +2333,7 @@ class App:
                   style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_pedigree)
         b.pack(side="right")
-        self._after_check(row, "pedigree", "下载后合并成 R 文件（.rds）")
+        self._after_check(row, "pedigree")
         self.lock_widgets.append(b)
         self._p_codes_changed()
         self._refresh_farm_boxes()
@@ -2835,6 +2904,7 @@ class App:
             "download_dir": self.dir_var.get().strip(),
             "accounts": list(getattr(self, "accounts", [])),
             "fpf_after": {k: v.get() for k, v in getattr(self, "after_vars", {}).items()},
+            "theme": getattr(self, "theme_choice", "light"),
             "account_last": self.user_var.get().strip() if self._account(self.user_var.get())
             else self.settings.get("account_last", ""),
             "fav_dirs": list(self.fav_dirs),
