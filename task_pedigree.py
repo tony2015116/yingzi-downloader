@@ -490,6 +490,10 @@ def write_record(task, found, rows, queries, path):
                 "" if rows is None else rows, rel_to(path, CONFIG["DOWNLOAD_DIR"]) if path else "（无数据）"])
 
 
+# 出错重试时接着上次的进度查（只在同一次「开始下载」里有效）：任务 → 已查过的批次、已找到的编码、已导出的文件
+_RESUME = {}
+
+
 def download_task(driver, task):
     task = make_task(task.get("codes"), task.get("farms"), task.get("status"))
     codes, farms = task["codes"], task["farms"]
@@ -500,13 +504,21 @@ def download_task(driver, task):
     statuses = STATUS_ORDER[task["status"]]
     t0 = time.time()
     log(f"---- 开始：{task_name(task)} ----")
-    base = period_folder(CONFIG["DOWNLOAD_DIR"], datetime.date.today(), datetime.date.today())
     stem = make_stem(task)
-    folder = _unique_folder(base, stem)
+    key = (tuple(codes), tuple(farms), task["status"])
+    st_ = _RESUME.get(key)
+    if st_ and os.path.isdir(st_["folder"]):
+        folder = st_["folder"]
+        log(f"接着上次的进度查：已找到 {len(st_['where'])} 个，已查过 {st_['queries']} 次，不再重查")
+    else:
+        base = period_folder(CONFIG["DOWNLOAD_DIR"], datetime.date.today(), datetime.date.today())
+        folder = _unique_folder(base, stem)
+        st_ = _RESUME[key] = {"folder": folder, "remaining": {c.upper(): c for c in codes}, "where": {},
+                              "pieces": [], "queries": 0, "seq": 0, "tried": {}}
     os.makedirs(folder, exist_ok=True)
-    remaining = {c.upper(): c for c in codes}        # 待查：大写 → 原样
-    where = {}                                       # 大写编码 → (场, 状态)
-    pieces, queries, seq = [], 0, 0
+    remaining = st_["remaining"]                     # 待查：大写 → 原样
+    where = st_["where"]                             # 大写编码 → (场, 状态, 文件)
+    pieces, tried = st_["pieces"], st_["tried"]      # tried：(状态, 场) → 这一轮已经查过的编码
     plan = [(st, fm) for st in statuses for fm in farms]
     log(f"国标编码 {len(codes)} 个（已去重）；查询顺序：" + " → ".join(f"{fm}·{st}" for st, fm in plan))
     try:
@@ -514,14 +526,18 @@ def download_task(driver, task):
             if not remaining:
                 break
             core.progress(step - 1, len(plan), "轮")
-            todo = list(remaining.values())
+            done_here = tried.setdefault(f"{status}|{farm}", set())
+            todo = [c for c in remaining.values() if c.upper() not in done_here]
+            if not todo:
+                continue                                 # 重试时：这一轮上次已经查完
             batches = gn.code_batches(todo, CONFIG["CODE_BATCH"])
             log(f"== {farm} · {status}：待查 {len(todo)} 个" + (f"，分 {len(batches)} 批" if len(batches) > 1 else "")
                 + " ==")
             for k, batch in enumerate(batches, 1):
-                queries += 1
+                st_["queries"] += 1
                 res = export_once(driver, farm, status, batch)
                 if res is None:
+                    done_here.update(c.upper() for c in batch)
                     log(f"  {farm} · {status} · 第 {k} 批：没有查到")
                     continue
                 tmp, n, page = res
@@ -530,15 +546,18 @@ def download_task(driver, task):
                     log("  警告：导出文件里没有找到「国标编码」列，无法核对哪些编码已查到；本批视为全部查到")
                     got = {c.upper() for c in batch}
                 hit = [c for c in batch if c.upper() in got and c.upper() in remaining]
-                seq += 1
+                st_["seq"] += 1
+                seq = st_["seq"]
                 name = sanitize(f"{seq:02d}_{farm}_{status}_第{k}批_{len(batch)}个编码_找到{len(hit)}个_{gn._count_text(n)}")
                 dst = move_replace(tmp, folder, name, os.path.splitext(tmp)[1].lower() or ".xlsx")
                 pieces.append({"path": dst, "farm": farm, "status": status, "rows": n, "hit": len(hit)})
                 for c in hit:
                     where[c.upper()] = (farm, status, os.path.basename(dst))
                     remaining.pop(c.upper(), None)
+                done_here.update(c.upper() for c in batch)
                 log(f"  找到 {len(hit)} 个，还剩 {len(remaining)} 个未找到")
         core.progress(len(plan), len(plan), "轮")
+        queries = st_["queries"]
 
         # 查询明细：每个编码在哪找到
         with open(os.path.join(folder, "查询明细.csv"), "w", newline="", encoding="utf-8-sig") as f:
@@ -578,7 +597,11 @@ def download_task(driver, task):
     except BaseException:
         if not os.listdir(folder):
             shutil.rmtree(folder, ignore_errors=True)
+            _RESUME.pop(key, None)
         raise
+    finally:
+        if key in _RESUME and not sys.exc_info()[0]:
+            _RESUME.pop(key, None)                   # 成功了：进度不再需要
 
 
 # =====================================================================
@@ -604,6 +627,7 @@ ADAPTER = core.Adapter(goto=_goto, run=download_task, reload=reload_page, name=t
 
 
 def run(tasks, username=None, password=None, status_fn=None):
+    _RESUME.clear()                                  # 进度只在这一次「开始下载」里接着用
     return core.run_tasks(tasks, ADAPTER, username, password, status_fn, what="任务")
 
 
