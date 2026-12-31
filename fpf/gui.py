@@ -25,7 +25,7 @@ from .app_io import log_path_for, parse_sheet, report_error, write_log_file
 import time
 
 from .breed import RULES_PATH, judge, load_saved_rules, split_inputs
-from .pipeline import EXPORT_FORMATS, TASKS, collect_xlsx, run_pipeline
+from .pipeline import EXPORT_FORMATS, TASKS, auto_out_name, collect_xlsx, run_pipeline
 from .report import (SYMBOLS, SYMBOLS_WIN, Msg, PlainSink, Reporter, Tee, fmt_time,
                      parse, plain, rule_line)
 from .rules import BREED_MODES, CODE_KINDS, COMBO_MODES, DEFAULT_RULES, BreedRules, use_rules
@@ -35,6 +35,10 @@ from .transfer import FILENAME_PATTERN_HINT
 PAD = dict(padx=6, pady=3)
 MONO = "FpfMono"             # 等宽字体(日志框 / 输入框), 由 UIScale 创建并随字体大小缩放
 MONO_BOLD = "FpfMonoBold"
+# 配色（浅色）。嵌在下载器里时，下载器会按它的「外观」设置（浅色 / 深色）在搭界面前改写这些值
+PALETTE = {"log_bg": "#FAFBFB", "log_fg": "#1F2328", "select": "#D9EFE1", "border": "#DDE1E5",
+           "dim": "#888888", "sub": "#555555", "note": "#666666", "blue": "#0550AE", "red": "#CF222E",
+           "gold": "#BF8700"}
 
 
 # ==============================================================================
@@ -123,9 +127,11 @@ class LogView:
     def __init__(self, parent, height=10):
         frame = ttk.Frame(parent)
         self.frame = frame
+        P = PALETTE
         self.txt = tk.Text(frame, height=height, wrap="word", font=MONO, relief="flat",
-                           background="#FAFBFB", foreground="#1F2328", selectbackground="#D9EFE1",
-                           highlightthickness=1, highlightbackground="#DDE1E5", highlightcolor="#DDE1E5",
+                           background=P["log_bg"], foreground=P["log_fg"], selectbackground=P["select"],
+                           selectforeground=P["log_fg"], insertbackground=P["log_fg"],
+                           highlightthickness=1, highlightbackground=P["border"], highlightcolor=P["border"],
                            padx=8, pady=6, spacing1=1)
         sb = ttk.Scrollbar(frame, orient="vertical", command=self.txt.yview)
         self.txt.configure(yscrollcommand=sb.set)
@@ -134,7 +140,7 @@ class LogView:
         for tag, color in self.COLORS.items():
             self.txt.tag_configure(tag, foreground=color)
         self.txt.tag_configure("strong", font=MONO_BOLD)
-        self.txt.tag_configure("h1", foreground="#1F2328", font=MONO_BOLD)
+        self.txt.tag_configure("h1", foreground=PALETTE["log_fg"], font=MONO_BOLD)
         self.sym = SYMBOLS_WIN if sys.platform.startswith("win") else SYMBOLS
         self.step_line = None
 
@@ -200,10 +206,16 @@ class TaskTab:
             "read_only": tk.BooleanVar(value=cfg.get("read_only", False)),
             "format": tk.StringVar(value=cfg.get("format", "rds")),
             "out": tk.StringVar(value=cfg.get("out", "")),
+            # 输出方式：auto = 存到固定的输出文件夹、文件名自动生成（功能_内容_日期范围）；file = 自己指定文件名
+            "out_mode": tk.StringVar(value=cfg.get("out_mode") or "auto"),
+            "out_dir": tk.StringVar(value=cfg.get("out_dir")
+                                    or (os.path.dirname(cfg.get("out", "")) if cfg.get("out") else "")),
             "rules": tk.StringVar(value=cfg.get("rules", "builtin")),   # builtin / custom
         }
         if self.v["format"].get() not in EXPORT_FORMATS:
             self.v["format"].set("rds")
+        if self.v["out_mode"].get() not in ("auto", "file"):
+            self.v["out_mode"].set("auto")
         self.opt_vars: dict[str, tk.Variable] = {}   # 处理函数参数(各页签自定义)
 
         self._build_files()
@@ -226,7 +238,7 @@ class TaskTab:
         for i, (txt, cmd) in enumerate([("添加文件…", self._add_files), ("添加文件夹…", self._add_dir),
                                         ("移除选中", self._remove), ("清空", self._clear)]):
             ttk.Button(f, text=txt, command=cmd, width=12).grid(row=i, column=2, sticky="ew", padx=6, pady=1)
-        self.lbl_count = ttk.Label(f, foreground="#555")
+        self.lbl_count = ttk.Label(f, foreground=PALETTE["sub"])
         self.lbl_count.grid(row=4, column=0, sticky="w")
 
     def _refresh(self):
@@ -272,7 +284,7 @@ class TaskTab:
         ttk.Label(f, text=text).grid(row=r, column=c, sticky="e", **PAD)
 
     def tip(self, f, r, c, text, span=1):
-        ttk.Label(f, text=text, foreground="#888").grid(row=r, column=c, columnspan=span,
+        ttk.Label(f, text=text, foreground=PALETTE["dim"]).grid(row=r, column=c, columnspan=span,
                                                         sticky="w", padx=(0, 6))
 
     def add_read_controls(self, f, row, header_choices=("auto", "1", "2", "3"), fill=True):
@@ -310,7 +322,7 @@ class TaskTab:
         ttk.Radiobutton(box, text="内置默认", value="builtin", variable=self.v["rules"]).pack(side="left")
         ttk.Radiobutton(box, text="自定义", value="custom", variable=self.v["rules"]).pack(
             side="left", padx=(10, 0))
-        ttk.Label(box, text="  自定义规则在「品种品系判定」页签中编辑并保存", foreground="#888").pack(
+        ttk.Label(box, text="  自定义规则在「品种品系判定」页签中编辑并保存", foreground=PALETTE["dim"]).pack(
             side="left")
         return row + 1
 
@@ -341,14 +353,61 @@ class TaskTab:
         self.label(f, 0, 0, "格式")
         ttk.Combobox(f, textvariable=self.v["format"], values=list(EXPORT_FORMATS),
                      state="readonly", width=7).grid(row=0, column=1, sticky="w", **PAD)
-        self.fmt_tip = ttk.Label(f, foreground="#888")
+        self.fmt_tip = ttk.Label(f, foreground=PALETTE["dim"])
         self.fmt_tip.grid(row=0, column=2, columnspan=2, sticky="w")
-        self.label(f, 1, 0, "输出文件")
-        ttk.Entry(f, textvariable=self.v["out"]).grid(row=1, column=1, columnspan=2, sticky="ew", **PAD)
-        ttk.Button(f, text="浏览…", command=self._choose_out).grid(row=1, column=3, **PAD)
+        self.label(f, 1, 0, "输出方式")
+        mode = ttk.Frame(f)
+        mode.grid(row=1, column=1, columnspan=3, sticky="w", **PAD)
+        ttk.Radiobutton(mode, text="自动命名，存到输出文件夹", value="auto",
+                        variable=self.v["out_mode"]).pack(side="left")
+        ttk.Radiobutton(mode, text="自己指定文件名", value="file",
+                        variable=self.v["out_mode"]).pack(side="left", padx=(16, 0))
+        # 自动命名：输出文件夹
+        self.lbl_out = ttk.Label(f)
+        self.lbl_out.grid(row=2, column=0, sticky="e", **PAD)
+        self.ent_dir = ttk.Entry(f, textvariable=self.v["out_dir"])
+        self.ent_out = ttk.Entry(f, textvariable=self.v["out"])
+        self.btn_out = ttk.Button(f, text="浏览…", command=self._choose_out)
+        self.btn_out.grid(row=2, column=3, **PAD)
+        self.name_tip = ttk.Label(f, foreground=PALETTE["dim"])
+        self.name_tip.grid(row=3, column=1, columnspan=3, sticky="w", padx=6)
         f.columnconfigure(2, weight=1)
         self.v["format"].trace_add("write", self._on_fmt)
+        self.v["out_mode"].trace_add("write", lambda *a: self._on_out_mode())
+        self.v["out_dir"].trace_add("write", lambda *a: self._show_name_tip())
+        for var in list(self.opt_vars.values()) + [self.v["read_only"]]:   # 数据类型等变了，示例文件名跟着变
+            var.trace_add("write", lambda *a: self._show_name_tip())
         self._on_fmt()
+        self._on_out_mode()
+
+    def _auto_example(self) -> str:
+        """自动命名的示例文件名（日期用占位，实际按数据里最早、最晚的日期）。"""
+        import pandas as pd
+        opts = {k: v.get() for k, v in self.opt_vars.items()}
+        name = auto_out_name(self.key, pd.DataFrame(), opts, process=not self.v["read_only"].get())
+        has_date = self.key in ("sow", "transfer", "archive")
+        name += "_起始日期-结束日期" if has_date else ""
+        if self.key == "transfer" and opts.get("split_by_type"):
+            name += "_转入 / _转出"
+        return name + EXPORT_FORMATS[self.v["format"].get()]
+
+    def _show_name_tip(self):
+        if self.v["out_mode"].get() != "auto":
+            self.name_tip.configure(text="")
+            return
+        where = "" if self.v["out_dir"].get().strip() else "（没选文件夹时存到第一个数据文件所在的文件夹）"
+        try:
+            ex = self._auto_example()
+        except Exception:
+            ex = ""
+        self.name_tip.configure(text=f"文件名：{ex}　日期为数据里最早、最晚的日期，同名覆盖{where}")
+
+    def _on_out_mode(self):
+        auto = self.v["out_mode"].get() == "auto"
+        self.lbl_out.configure(text="输出文件夹" if auto else "输出文件")
+        (self.ent_out if auto else self.ent_dir).grid_remove()
+        (self.ent_dir if auto else self.ent_out).grid(row=2, column=1, columnspan=2, sticky="ew", **PAD)
+        self._show_name_tip()
 
     def _on_fmt(self, *_):
         tips = {"rds": "R: readRDS(), 无需装包, 列类型原样保留", "csv": "通用, Excel 可直接打开"}
@@ -358,8 +417,16 @@ class TaskTab:
             base, ext = os.path.splitext(out)
             if ext.lower() in (".rds", ".csv"):
                 self.v["out"].set(base + EXPORT_FORMATS[self.v["format"].get()])
+        if hasattr(self, "name_tip"):
+            self._show_name_tip()
 
     def _choose_out(self):
+        if self.v["out_mode"].get() == "auto":
+            init = self.v["out_dir"].get().strip() or (os.path.dirname(self.files[0]) if self.files else "")
+            d = filedialog.askdirectory(title="选择输出文件夹", initialdir=init or None, mustexist=False)
+            if d:
+                self.v["out_dir"].set(os.path.normpath(d))
+            return
         ext = EXPORT_FORMATS[self.v["format"].get()]
         name = self.task.default_out + ext
         init = self.v["out"].get() or (os.path.join(os.path.dirname(self.files[0]), name)
@@ -370,6 +437,22 @@ class TaskTab:
                                          filetypes=[(self.v["format"].get(), "*" + ext)])
         if p:
             self.v["out"].set(os.path.normpath(p))
+
+    def _out_target(self, opts):
+        """开始处理时的输出目标：指定文件名时是路径；自动命名时是「按结果定名」的函数（处理完才知道日期范围）。
+        返回 (目标, 出错时日志的路径)。"""
+        ext = EXPORT_FORMATS[self.v["format"].get()]
+        if self.v["out_mode"].get() != "auto":
+            out = self.v["out"].get().strip()
+            return out, log_path_for(out)
+        d = self.v["out_dir"].get().strip() or os.path.dirname(os.path.abspath(self.files[0]))
+        os.makedirs(d, exist_ok=True)
+        key, options, process = self.key, dict(opts["options"]), opts["process"]
+        options.pop("split_by_type", None)
+
+        def target(df):
+            return os.path.join(d, auto_out_name(key, df, options, process)) + ext
+        return target, os.path.join(d, self.task.default_out.split("_")[0] + "_处理出错.log")
 
     # ---------------- 运行 + 日志 ----------------
     def _build_run(self):
@@ -391,7 +474,9 @@ class TaskTab:
                 if kind == "msg":
                     self.log.show(payload)
                 elif kind == "out":
-                    self.v["out"].set(payload)
+                    self.last_out = payload
+                    if self.v["out_mode"].get() != "auto":
+                        self.v["out"].set(payload)
                 elif kind == "done":
                     self.running = False
                     self.pb.stop()
@@ -419,7 +504,7 @@ class TaskTab:
         if not self.files:
             messagebox.showwarning(self.task.name, "请先添加 xlsx 文件")
             return
-        if not self.v["out"].get().strip():
+        if self.v["out_mode"].get() != "auto" and not self.v["out"].get().strip():
             self._choose_out()
             if not self.v["out"].get().strip():
                 return
@@ -442,22 +527,31 @@ class TaskTab:
                     header_fill=self.v["header_fill"].get(), sheet=parse_sheet(self.v["sheet"].get()),
                     on_error="warn" if self.v["skip_bad"].get() else "stop", workers=workers,
                     options={k: v.get() for k, v in self.opt_vars.items()},
-                    out_path=self.v["out"].get().strip(), fmt=self.v["format"].get(),
+                    out_path=None, fmt=self.v["format"].get(),
                     rules=rules)
+        try:
+            opts["out_path"], self._err_log = self._out_target(opts)
+        except OSError as e:
+            messagebox.showerror(self.task.name, f"输出文件夹建不了：\n{e}")
+            self.btn_run.configure(state="normal")
+            self.pb.stop()
+            self.running = False
+            return
         files = list(self.files)
         threading.Thread(target=self._work, args=(files, opts), daemon=True).start()
 
     def _work(self, files, opts):
         file_sink = PlainSink(lambda s: None)
         rep = Reporter(Tee(lambda m: self.msgq.put(("msg", m)), file_sink))
-        log_file = log_path_for(opts["out_path"])
+        log_file = getattr(self, "_err_log", None) or (
+            log_path_for(opts["out_path"]) if isinstance(opts["out_path"], str) else None)
         try:
             df, written = run_pipeline(files, log=rep, **opts)
             # 分转入 / 转出导出时，写出的第一个文件是「…_转入」；输出框和日志要用不带类型的名字，
             # 否则输出框被改成「…_转入.rds」并自动保存，下次就成了「…_转入_转入」
             base = df.attrs.get("out_base") or written
             write_log_file(log_path_for(base), file_sink.lines)
-            self.msgq.put(("out", base))
+            self.msgq.put(("out", base))         # 自动命名时只记下来（打开输出文件夹用），不改「指定文件名」
             unread = df.attrs.get("unread") or []
             alerts = df.attrs.get("schema_alerts") or []
             info = f"{df.shape[0]:,} 行 × {df.shape[1]} 列\n" + "\n".join(df.attrs.get("written_all") or [written])
@@ -481,7 +575,7 @@ class TaskTab:
             self.msgq.put(("done", (False, msg, False)))
 
     def _open_dir(self):
-        p = self.v["out"].get().strip()
+        p = getattr(self, "last_out", None) or self.v["out"].get().strip()
         d = os.path.dirname(os.path.abspath(p)) if p else None
         if d and os.path.isdir(d):
             if sys.platform.startswith("win"):
@@ -515,7 +609,7 @@ def _transfer_params(tab: TaskTab, f, cfg):
         row=row - 1, column=4, columnspan=4, sticky="w", **PAD)
     row = tab.add_rules_control(f, row)
     tab.tip(f, row, 0, "猪只转移文件为一行标题; 只读取文件名符合以下规则的文件, 并从文件名拆出单据信息:", span=8)
-    ttk.Label(f, text="    " + FILENAME_PATTERN_HINT, foreground="#0550ae").grid(
+    ttk.Label(f, text="    " + FILENAME_PATTERN_HINT, foreground=PALETTE["blue"]).grid(
         row=row + 1, column=0, columnspan=8, sticky="w", padx=6)
 
 
@@ -523,7 +617,7 @@ def _archive_params(tab: TaskTab, f, cfg):
     row = tab.add_read_controls(f, 0, header_choices=("1", "2", "3"), fill=False)
     row = tab.add_rules_control(f, row)
     tab.tip(f, row, 0, "母猪档案文件为一行标题; 只读取文件名符合以下规则的文件, 并从文件名拆出档案信息:", span=8)
-    ttk.Label(f, text="    " + ARCHIVE_PATTERN_HINT, foreground="#0550ae").grid(
+    ttk.Label(f, text="    " + ARCHIVE_PATTERN_HINT, foreground=PALETTE["blue"]).grid(
         row=row + 1, column=0, columnspan=8, sticky="w", padx=6)
 
 
@@ -673,7 +767,7 @@ class EditableTable:
 
 def _desc(parent, text, width=820):
     """说明文字: 自动换行, 换行宽度随字体大小变化"""
-    lbl = ttk.Label(parent, foreground="#666", text=text, wraplength=UI.px(width) if UI else width)
+    lbl = ttk.Label(parent, foreground=PALETTE["note"], text=text, wraplength=UI.px(width) if UI else width)
     lbl.pack(anchor="w")
     if UI:
         UI.callbacks.append(lambda: lbl.winfo_exists() and lbl.configure(wraplength=UI.px(width)))
@@ -702,9 +796,9 @@ class BreedTab:
         box.pack(fill="x")
         top = ttk.Frame(box)
         top.pack(fill="x")
-        self.lbl_status = ttk.Label(top, foreground="#555")
+        self.lbl_status = ttk.Label(top, foreground=PALETTE["sub"])
         self.lbl_status.pack(side="left")
-        self.lbl_dirty = ttk.Label(top, foreground="#cf222e")
+        self.lbl_dirty = ttk.Label(top, foreground=PALETTE["red"])
         self.lbl_dirty.pack(side="left", padx=8)
 
         nb = ttk.Notebook(box)
@@ -880,14 +974,14 @@ class BreedTab:
         ttk.Button(bar, text="▶  判定", command=self.run).pack(side="left", padx=(16, 0))
         ttk.Button(bar, text="复制结果", command=self.copy).pack(side="left", padx=6)
         ttk.Button(bar, text="导出 csv…", command=self.export).pack(side="left")
-        self.lbl = ttk.Label(bar, foreground="#555")
+        self.lbl = ttk.Label(bar, foreground=PALETTE["sub"])
         self.lbl.pack(side="right")
 
         body = ttk.Frame(box)
         body.pack(fill="both", expand=True, pady=(6, 0))
         left = ttk.Frame(body)
         left.pack(side="left", fill="y")
-        ttk.Label(left, text="输入 (一行一个)", foreground="#555").pack(anchor="w")
+        ttk.Label(left, text="输入 (一行一个)", foreground=PALETTE["sub"]).pack(anchor="w")
         self.inp = tk.Text(left, height=8, width=18, font=MONO, wrap="none")
         self.inp.pack(fill="y", expand=True)
         self.inp.insert("1.0", cfg.get("text", self.EXAMPLE))
@@ -907,8 +1001,8 @@ class BreedTab:
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
-        self.tree.tag_configure("other", foreground="#bf8700")
-        self.tree.tag_configure("diff", foreground="#0550ae")
+        self.tree.tag_configure("other", foreground=PALETTE["gold"])
+        self.tree.tag_configure("diff", foreground=PALETTE["blue"])
 
     def config(self) -> dict:
         return {"text": self.inp.get("1.0", "end-1c"), "use": self.v_use.get()}

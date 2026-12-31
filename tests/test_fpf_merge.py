@@ -313,3 +313,46 @@ def test_file_check_list_marks_odd_files(tmp_path):
     os.remove(a), os.remove(b)
     run()
     assert not os.path.exists(check)
+
+
+# --------------------------------------------------------------------------- 数据处理页：自动命名
+def test_auto_out_name_sow_and_transfer_split(tmp_path):
+    """输出方式「自动命名」：文件名 = 功能_内容_数据里最早-最晚日期；猪只转移分转入 / 转出时各自按自己的日期。"""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import test_schema as ts
+    from fpf.pipeline import auto_out_name, run_pipeline
+    src = tmp_path / "src"
+    src.mkdir()
+    ts._write(str(src / "a.xlsx"), ts._std_header(), ts._sow_rows(6, 1))
+    out_dir = tmp_path / "输出"
+    out_dir.mkdir()
+    opts = {"data_type": "配种"}
+    df, written = run_pipeline([str(src)], task="sow", options=opts, fmt="csv", log=lambda s: None, baseline=False,
+                               out_path=lambda d: str(out_dir / auto_out_name("sow", d, opts)) + ".csv")
+    name = os.path.basename(written)
+    assert name.startswith("母猪综合查询_配种_2026") and name.endswith(".csv")
+    assert os.path.basename(df.attrs["out_base"]) == name
+    assert os.path.exists(str(out_dir / (name[:-4] + "_完整合并.csv")))
+
+    d = tmp_path / "t"
+    _xlsx(str(d / "ZYIN1_转入_公司内调拨_古平场-金沙一场_后备母猪_2头_20261115.xlsx"),
+          [["序号", "耳号", "品种品系", "原场猪只种类", "本场猪只种类", "转入数量"],
+           [1, "A1", "S332", "后备母猪", "后备母猪", 1], [2, "A2", "托美", "后备母猪", "后备母猪", 1]])
+    _xlsx(str(d / "ZYOUT2_转出_集团外销售_金沙一场-无_生产母猪_1头_20261102.xlsx"),
+          [["序号", "耳号", "品种品系", "猪只种类", "转出数量"], [1, "B1", "S332", "生产母猪", 1]])
+    df, written = run_pipeline([str(d)], task="transfer", fmt="csv", options={"split_by_type": True},
+                               log=lambda s: None, baseline=False,
+                               out_path=lambda x: str(out_dir / auto_out_name("transfer", x)) + ".csv")
+    names = [os.path.basename(p) for p in df.attrs["written_all"]]
+    assert names == ["猪只转移_20261115_转入.csv", "猪只转移_20261102_转出.csv"]
+    assert os.path.basename(df.attrs["out_base"]) == "猪只转移_20261102-20261115.csv"
+
+
+def test_after_label_follows_format(tmp_path):
+    """下载页「下载后整理成 … 文件」跟着数据处理页的导出格式。"""
+    assert app_fpf.after_label("report") == "下载后整理成 R 文件（.rds）"
+    with open(app_fpf.CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump({"sow": {"format": "csv"}, "genetic": {"format": "csv"}}, f)
+    assert app_fpf.after_label("report") == "下载后整理成 CSV 文件（.csv）"
+    assert app_fpf.after_label("genetic") == "下载后合并成 CSV 文件（.csv）"
+    assert app_fpf.after_label("transfer") == "下载后整理成 R 文件（.rds）"
