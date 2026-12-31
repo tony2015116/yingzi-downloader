@@ -95,7 +95,8 @@ CONFIG = {
     "EXTRA_DOWNLOAD_DIRS": [os.path.expanduser("~/Downloads")],
     "DEBUG_DIR": "",                   # 出错截图目录（留空 = 程序目录下 debug）
     "KEEP_LOGIN": True,                # 记住登录状态
-    "KEEP_LOGIN_WAIT": 6,              # 打开上次的首页后等菜单出现的秒数（有效时通常 2～3 秒）
+    "KEEP_LOGIN_WAIT": 4,              # 打开上次的首页后等菜单出现的秒数（有效时通常 2～3 秒；
+                                       # 实际日志：没出菜单的那些次，等满 6 秒也没出，都是刷新后才好）
     "KEEP_LOGIN_RETRY_WAIT": 10,       # 没出现就刷新一次，再等这么多秒
     "PROFILE_DIR": "",                 # 留空 = 程序目录下 browser_profile
     "LOGIN_ATTEMPTS": 3,
@@ -1557,6 +1558,13 @@ def login(driver, username, password):
             if state is None:
                 # 实际运行中：有效时 2～3 秒就能看到菜单；偶尔页面卡在首页不出菜单（登录其实没失效），
                 # 这时刷新一次通常就好，比重新登录省 20～30 秒，也少触发验证码
+                try:                       # 记下卡住时页面在哪（只记路径，不记参数），以后好查原因
+                    stuck = urllib.parse.urlsplit(driver.current_url)
+                    stuck = f"{stuck.path}{'#' + stuck.fragment.split('?')[0] if stuck.fragment else ''}"
+                    spin = "有" if spinning(driver) else "无"
+                except Exception:
+                    stuck, spin = "?", "?"
+                perf("首页没出菜单", CONFIG["KEEP_LOGIN_WAIT"], f"{stuck} 加载动画={spin}")
                 log("首页几秒内没有出现菜单，刷新一次再看 ...")
                 try:
                     driver.refresh()

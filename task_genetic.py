@@ -560,9 +560,35 @@ def set_codes(driver, codes, input_id="qp-gbCode-in"):
     if md.get("ok") is None:
         raise RuntimeError("批量输入弹窗里没有找到「确定」按钮")
     closed = False
+
+    def applied():
+        """编码已经填进了查询框：说明「确定」生效了（弹窗只是关闭动画还没走完）。"""
+        if inp is None:
+            return False
+        try:
+            v = inp.get_attribute("value") or ""
+        except WebDriverException:
+            return False
+        return codes[0] in v and codes[-1] in v
+
     for k in range(3):          # 弹窗刚打开还在动画中时，点击可能没生效：没关就再点一次
-        safe_click(driver, md["ok"])
+        if k == 0 or not applied():
+            safe_click(driver, md["ok"])
         if wait_until(lambda: not _js(driver, JS_BATCH_MODAL), 4, poll=0.2):
+            closed = True
+            break
+        if applied():
+            # 浏览器窗口被挡住 / 最小化时，页面动画可能停住，弹窗一直停在「正在关闭」：
+            # 编码已经生效，点右上角 × 或按 Esc 关掉它，不算失败
+            _js(driver, "const b = arguments[0].querySelector('.ant-modal-close'); if (b) b.click();", md["wrap"])
+            if wait_until(lambda: not _js(driver, JS_BATCH_MODAL), 2, poll=0.2):
+                closed = True
+                break
+            _escape(driver)
+            if wait_until(lambda: not _js(driver, JS_BATCH_MODAL), 2, poll=0.2):
+                closed = True
+                break
+            log("编码已填入查询框，批量输入弹窗还停在页面上（多半是关闭动画卡住），继续查询")
             closed = True
             break
         msg = _js(driver, JS_VISIBLE_TEXT, INFO_MSG_CSS, default="") or ""
@@ -867,16 +893,20 @@ def _settled_total(driver, before_total, before_sig, t0, max_wait=25):
     end = time.time() + max_wait
     while time.time() < end:
         check_stop()
-        busy = (net_state(driver) or {}).get("p") or core.spinning(driver)
+        net = net_state(driver) or {}
+        busy = net.get("p") or core.spinning(driver)
         n = query_total(driver)
         now = time.time()
+        # 点「查询」后发出的请求都已返回：页面上的数就是这次的结果。
+        # 以前只看页面，上一批和这一批都是 0 条时分不清新旧，要等满 15 秒（系谱按场逐个查时大部分批次是 0 条）
+        fresh = net.get("s", 0) > 0 and not net.get("p") and net.get("d", 0) >= net.get("s", 0)
         if busy or n != last:
             last, same_since = n, (None if busy else now)
-        elif same_since and now - same_since >= 1.0:
+        elif same_since and now - same_since >= (0.6 if fresh else 1.0):
             stale = n is not None and n == before_total and _qstate(driver).get("sig") == before_sig
-            if not stale or now - t0 > 15:
+            if not stale or fresh or now - t0 > 15:
                 return n
-        time.sleep(0.4)
+        time.sleep(0.3 if fresh else 0.4)
     return last if isinstance(last, int) else None
 
 

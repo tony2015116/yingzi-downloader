@@ -506,7 +506,8 @@ def after_download(kind, root, log, alerts=None, force=False):
             options = {"dedupe": bool(cfg.get(task, {}).get("dedupe", True))}
         if task == "sow":
             options = {"data_type": label, "drop_missing_date": st["drop_missing_date"]}
-        log(f"整理成 R 文件：{os.path.basename(out)}（合并「{os.path.basename(root)}」里的 {len(files)} 个文件）")
+        what = FORMAT_NAMES.get(st["fmt"], "文件").split("（")[0]    # R 文件 / CSV 文件
+        log(f"整理成 {what}：{os.path.basename(out)}（合并「{os.path.basename(root)}」里的 {len(files)} 个文件）")
         if note:
             log("  " + note)
         sink = PlainSink(lambda s: log("  " + s if s.strip() else s))   # 同时记下这一组的输出，写到结果旁边的 .log

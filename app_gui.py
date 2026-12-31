@@ -3404,7 +3404,7 @@ class App:
                                status_fn=status)
             n_ok = len(res)
             if got and not (core.STOP_EVENT is not None and core.STOP_EVENT.is_set()):
-                self.msg_q.put(("note", "正在整理成 R 文件 …"))
+                self.msg_q.put(("note", "正在整理下载的数据 …"))
                 try:
                     import app_fpf
                     alerts = []
@@ -3414,7 +3414,7 @@ class App:
                     if alerts:
                         self.msg_q.put(("schema_alert", alerts))
                 except Exception as e:
-                    core.log(f"整理成 R 文件失败（下载的文件不受影响）：{type(e).__name__}: {e}")
+                    core.log(f"下载后整理失败（下载的文件不受影响）：{type(e).__name__}: {e}")
             self.msg_q.put(("done", n_ok, total))
         except core.StopRequested:
             self.msg_q.put(("done", n_ok, total))
