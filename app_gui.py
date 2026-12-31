@@ -923,6 +923,12 @@ class App:
                   selectforeground=[("focus", T), ("!focus", T)])
         style.map("TSpinbox", selectbackground=[("focus", C["select"]), ("!focus", P)],
                   selectforeground=[("focus", T), ("!focus", T)])
+        if not getattr(self, "_edit_menu_bound", False):       # 所有输入框右键菜单：剪切 / 复制 / 粘贴 / 全选
+            for cls in ("Text", "Entry", "TEntry", "TCombobox", "TSpinbox", "Spinbox"):
+                self.root.bind_class(cls, "<Button-3>", self._edit_menu, add="+")
+                if sys.platform == "darwin":
+                    self.root.bind_class(cls, "<Button-2>", self._edit_menu, add="+")
+            self._edit_menu_bound = True
         if not getattr(self, "_cb_clear_bound", False):        # 选完后顺手清掉选中状态
             self.root.bind_class("TCombobox", "<<ComboboxSelected>>",
                                  lambda e: e.widget.after_idle(e.widget.selection_clear), add="+")
@@ -1429,6 +1435,57 @@ class App:
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda e: self._change_theme())
         ttk.Label(r, text="（切换后重启软件生效）", style="Hint.TLabel").pack(side="left", padx=(8, 0))
+
+    def _edit_menu(self, e):
+        """输入框右键菜单。粘贴国标编码等只能用 Ctrl+V 不方便，右键也能粘贴。"""
+        w = e.widget
+        try:
+            state = str(w.cget("state"))
+        except tk.TclError:
+            state = "normal"
+        is_text = isinstance(w, tk.Text)
+        editable = state not in ("disabled", "readonly")
+        try:
+            has_sel = bool(w.tag_ranges("sel")) if is_text else bool(w.selection_present())
+        except tk.TclError:
+            has_sel = False
+        try:
+            clip = bool(w.clipboard_get())
+        except tk.TclError:
+            clip = False
+        try:
+            w.focus_set()
+        except tk.TclError:
+            pass
+
+        def ev(name):
+            return lambda: w.event_generate(name)
+
+        def select_all():
+            if is_text:
+                w.tag_add("sel", "1.0", "end-1c")
+                w.mark_set("insert", "end-1c")
+            else:
+                w.selection_range(0, "end")
+                w.icursor("end")
+        m = tk.Menu(w, tearoff=False, bg=C["page"], fg=C["text"], activebackground=C["select"],
+                    activeforeground=C["text"], disabledforeground=C["faint"], bd=1, relief="solid",
+                    font=self.F(9))
+        m.add_command(label="剪切", accelerator="Ctrl+X", command=ev("<<Cut>>"),
+                      state="normal" if (has_sel and editable) else "disabled")
+        m.add_command(label="复制", accelerator="Ctrl+C", command=ev("<<Copy>>"),
+                      state="normal" if has_sel else "disabled")
+        m.add_command(label="粘贴", accelerator="Ctrl+V", command=ev("<<Paste>>"),
+                      state="normal" if (clip and editable) else "disabled")
+        m.add_separator()
+        m.add_command(label="全选", accelerator="Ctrl+A", command=select_all)
+        if is_text and editable:
+            m.add_command(label="清空", command=lambda: w.delete("1.0", "end"))
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+        return "break"
 
     def _change_theme(self):
         """外观：浅色 / 深色 / 跟随系统。控件颜色是创建时定的，换主题要重启软件。"""
