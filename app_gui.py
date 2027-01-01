@@ -423,6 +423,28 @@ def format_farm_groups(names, acct):
 
 
 DEFAULT_FARM_TYPES = ["母猪场", "后备场"]
+NO_TYPE = "未分类"
+
+
+def farm_types_of(f):
+    """场的类型（可以有多个）。兼容 v1.15.0 只有一个 type 的写法。"""
+    ts = f.get("types")
+    if not isinstance(ts, list):
+        ts = [f.get("type")]
+    return list(dict.fromkeys(str(t).strip() for t in ts if t and str(t).strip()))
+
+
+def normalize_farms(saved):
+    out, seen = [], set()
+    for f in saved or []:
+        if not isinstance(f, dict):
+            continue
+        n = str(f.get("name", "")).strip()
+        if n and n not in seen:
+            seen.add(n)
+            out.append({"name": n, "types": farm_types_of(f) or [DEFAULT_FARM_TYPES[0]],
+                        "account": str(f.get("account") or "").strip()})
+    return out
 
 
 def farms_from_lists(lists, farm_acct, keys, default_type=DEFAULT_FARM_TYPES[0]):
@@ -434,7 +456,7 @@ def farms_from_lists(lists, farm_acct, keys, default_type=DEFAULT_FARM_TYPES[0])
             if n and n not in seen and n != ALL_FARMS:
                 seen.add(n)
                 acct = next((m[n] for kk in keys for m in [farm_acct.get(kk) or {}] if m.get(n)), "")
-                out.append({"name": n, "type": default_type, "account": acct})
+                out.append({"name": n, "types": [default_type], "account": acct})
     return out
 
 
@@ -567,9 +589,7 @@ class App:
         self.farm_keys = [LIST_TRANSFER, *sw.STAGE_NAMES, LIST_GENETIC, LIST_PEDIGREE]
         saved_farms = self.settings.get("farms")
         if isinstance(saved_farms, list) and saved_farms:
-            self.farms = [{"name": str(f.get("name", "")).strip(), "type": str(f.get("type") or "").strip()
-                           or DEFAULT_FARM_TYPES[0], "account": str(f.get("account") or "").strip()}
-                          for f in saved_farms if isinstance(f, dict) and str(f.get("name", "")).strip()]
+            self.farms = normalize_farms(saved_farms)
         else:                                       # 旧版本：各功能各一份 → 合并成一份
             self.farms = farms_from_lists(self.lists, self.farm_acct, self.farm_keys)
             # 旧的「（场列表中全部场）」指的是那个功能自己的列表：合并后改成具体勾选那些场
@@ -2789,7 +2809,7 @@ class App:
         new = [f for f in farms if f not in self.lists[key] and f not in (ALL_FARMS, G_ANY)]
         if new:
             if key in self.farm_keys:
-                self.farms += [{"name": f, "type": self.farm_types[0] if self.farm_types else DEFAULT_FARM_TYPES[0],
+                self.farms += [{"name": f, "types": [self.farm_types[0] if self.farm_types else DEFAULT_FARM_TYPES[0]],
                                 "account": ""} for f in new]
                 self._sync_farm_lists()
             else:
@@ -2804,7 +2824,7 @@ class App:
         for k in self.farm_keys:
             self.lists[k] = list(names)
             self.farm_acct[k] = dict(acct)
-        used = [f["type"] for f in self.farms]
+        used = [t for f in self.farms for t in f["types"]]
         self.farm_types = list(dict.fromkeys([*self.farm_types, *used]))
 
     def _farm_groups(self, names=None):
@@ -2813,7 +2833,8 @@ class App:
         groups = {t: [] for t in self.farm_types}
         for f in self.farms:
             if names is None or f["name"] in names:
-                groups.setdefault(f["type"], []).append(f["name"])
+                for t in f["types"] or [NO_TYPE]:                  # 一个场有几个类型，就出现在几组里
+                    groups.setdefault(t, []).append(f["name"])
         return [(t, ns) for t, ns in groups.items() if ns]
 
     # ---------------------------------------------------------------- 勾选选场
@@ -2888,7 +2909,7 @@ class App:
             group_vars.append((gv, names, lab))
             row += 1
             for i, n in enumerate(names):
-                v = tk.BooleanVar(value=n in chosen)
+                v = vars_.get(n) or tk.BooleanVar(value=n in chosen)   # 同一个场在几组里共用一个勾选
                 vars_[n] = v
                 ttk.Checkbutton(inner, text=n, variable=v, command=refresh).grid(
                     row=row + i // cols, column=i % cols, sticky="w", padx=(18 if i % cols == 0 else 0, 18), pady=1)
@@ -2999,19 +3020,19 @@ class App:
         frm.rowconfigure(2, weight=1)
         ttk.Label(frm, text="场列表（猪只转移、母猪档案、遗传性状、系谱共用）", style="Title.TLabel").grid(
             row=0, column=0, columnspan=2, sticky="w")
-        ttk.Label(frm, text="场名必须与平台上的名称完全一致；类型可以自己填新的；账号留空 = 用当前账号。"
-                            "按住 Ctrl / Shift 可多选，再在下面一起改类型和账号。",
+        ttk.Label(frm, text="场名必须与平台上的名称完全一致；一个场可以有多个类型（如「母猪场、核心母猪场」），类型可以自己新建；"
+                            "账号留空 = 用当前账号。按住 Ctrl / Shift 可多选，再在下面一起改；双击一行改它的类型。",
                   style="Hint.TLabel", wraplength=self.px(620), justify="left").grid(
             row=1, column=0, columnspan=2, sticky="w", pady=(2, 8))
         tv = ttk.Treeview(frm, columns=("name", "type", "acct"), show="headings", selectmode="extended", height=14)
-        for c, t, w in (("name", "场名", 260), ("type", "类型", 110), ("acct", "账号", 170)):
+        for c, t, w in (("name", "场名", 230), ("type", "类型", 190), ("acct", "账号", 150)):
             tv.heading(c, text=t, anchor="w")
             tv.column(c, width=self.px(w), anchor="w", stretch=c == "name")
         tv.grid(row=2, column=0, sticky="nsew")
         sb = ttk.Scrollbar(frm, orient="vertical", command=tv.yview)
         sb.grid(row=2, column=1, sticky="ns")
         tv.configure(yscrollcommand=sb.set)
-        rows = [dict(f) for f in self.farms]
+        rows = [dict(f, types=list(f["types"])) for f in self.farms]
         types = list(self.farm_types)
         accts = self._account_names() if hasattr(self, "_account_names") else []
         show = lambda a: a or "（当前账号）"
@@ -3019,7 +3040,8 @@ class App:
         def fill(sel_names=()):
             tv.delete(*tv.get_children())
             for i, r in enumerate(rows):
-                tv.insert("", "end", iid=str(i), values=(r["name"], r["type"], show(r["account"])))
+                tv.insert("", "end", iid=str(i), values=(r["name"], "、".join(r["types"]) or NO_TYPE,
+                                                         show(r["account"])))
             ids = [str(i) for i, r in enumerate(rows) if r["name"] in sel_names]
             if ids:
                 tv.selection_set(ids)
@@ -3040,12 +3062,19 @@ class App:
             have = {r["name"] for r in rows}
             added = [n for n in dict.fromkeys(names) if n not in have and n not in (ALL_FARMS, G_ANY)]
             t0 = type_var.get().strip() or (types[0] if types else DEFAULT_FARM_TYPES[0])
-            rows.extend({"name": n, "type": t0, "account": ""} for n in added)
+            rows.extend({"name": n, "types": [t0], "account": ""} for n in added)
+            if t0 not in types:
+                types.append(t0)
+                type_cb.configure(values=types)
             new_var.set("")
             fill(added)
         ent.bind("<Return>", do_add)
-        ttk.Button(add, text="添加", command=do_add).grid(row=0, column=2, padx=(8, 0))
-        ttk.Label(add, text="可一次粘贴多个场名", style="Hint.TLabel").grid(row=0, column=3, padx=(8, 0))
+        ttk.Label(add, text="类型").grid(row=0, column=2, padx=(10, 4))
+        type_var = tk.StringVar(value=types[0] if types else DEFAULT_FARM_TYPES[0])
+        type_cb = ttk.Combobox(add, textvariable=type_var, values=types, width=12)
+        type_cb.grid(row=0, column=3)
+        ttk.Button(add, text="添加", command=do_add).grid(row=0, column=4, padx=(8, 0))
+        ttk.Label(add, text="可一次粘贴多个场名", style="Hint.TLabel").grid(row=0, column=5, padx=(8, 0))
 
         def sel_idx():
             return sorted(int(i) for i in tv.selection())
@@ -3078,48 +3107,51 @@ class App:
         bulk.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         sel_lab = ttk.Label(bulk, text="", width=12)
         sel_lab.pack(side="left")
-        ttk.Label(bulk, text="类型").pack(side="left", padx=(8, 4))
-        type_var = tk.StringVar(value=types[0] if types else DEFAULT_FARM_TYPES[0])
-        type_cb = ttk.Combobox(bulk, textvariable=type_var, values=types, width=10)
-        type_cb.pack(side="left")
-        ttk.Label(bulk, text="账号").pack(side="left", padx=(12, 4))
+        type_btn = ttk.Button(bulk, text="设置类型…", command=lambda: self._farm_types_dialog(dlg, rows, sel_idx(),
+                                                                                        types, after_types))
+        type_btn.pack(side="left", padx=(8, 0))
+        ttk.Label(bulk, text="账号").pack(side="left", padx=(16, 4))
         acct_var = tk.StringVar(value="（当前账号）")
         ttk.Combobox(bulk, textvariable=acct_var, values=["（当前账号）"] + accts, width=16).pack(side="left")
+
+        def after_types(idx):
+            type_cb.configure(values=types)
+            fill([rows[i]["name"] for i in idx])
 
         def apply():
             idx = sel_idx()
             if not idx:
                 return
-            t = type_var.get().strip()
             a = acct_var.get().strip()
             a = "" if a in ("（当前账号）", ACCT_AUTO) else a
             for i in idx:
-                if t:
-                    rows[i]["type"] = t
                 rows[i]["account"] = a
-            if t and t not in types:
-                types.append(t)
-                type_cb.configure(values=types)
             fill([rows[i]["name"] for i in idx])
-        apply_btn = ttk.Button(bulk, text="应用到选中的场", style="Accent.TButton", command=apply)
-        apply_btn.pack(side="left", padx=(12, 0))
+        apply_btn = ttk.Button(bulk, text="应用账号", style="Accent.TButton", command=apply)
+        apply_btn.pack(side="left", padx=(8, 0))
 
         def upd(_e=None):
             idx = sel_idx()
             sel_lab.configure(text=f"选中 {len(idx)} 个场" if idx else "未选中场")
-            apply_btn.state(["!disabled"] if idx else ["disabled"])
-            if idx:                                  # 选中一行：下面显示它现在的类型和账号
+            for b_ in (apply_btn, type_btn):
+                b_.state(["!disabled"] if idx else ["disabled"])
+            if idx:                                  # 选中的场账号相同时，下面显示它
                 r = rows[idx[0]]
-                if all(rows[i]["type"] == r["type"] for i in idx):
-                    type_var.set(r["type"])
                 if all(rows[i]["account"] == r["account"] for i in idx):
                     acct_var.set(show(r["account"]))
+
+        def dbl(e):
+            it = tv.identify_row(e.y)
+            if it:
+                tv.selection_set([it])
+                self._farm_types_dialog(dlg, rows, [int(it)], types, after_types)
+        tv.bind("<Double-1>", dbl)
         tv.bind("<<TreeviewSelect>>", upd)
         tv.bind("<Delete>", lambda e: delete())
 
         def save():
             self.farms = rows
-            used = [r["type"] for r in rows]
+            used = [t for r in rows for t in r["types"]]
             self.farm_types = [t for t in types if t in used or t in DEFAULT_FARM_TYPES] or list(DEFAULT_FARM_TYPES)
             self._sync_farm_lists()
             self._refresh_farm_boxes()
@@ -3132,6 +3164,72 @@ class App:
         ttk.Button(bot, text="保存", style="Accent.TButton", command=save).pack(side="right", padx=(0, 8))
         dlg.bind("<Escape>", lambda e: dlg.destroy())
         fill()
+        return dlg
+
+    def _farm_types_dialog(self, parent, rows, idx, types, done):
+        """给选中的场设置类型（可多个）：所有选中的场都有的类型打勾，部分有的标「（部分场）」，不动它就不改。"""
+        if not idx:
+            return
+        dlg = tk.Toplevel(parent)
+        dlg.configure(bg=C["card"])
+        dlg.title("设置类型")
+        dlg.transient(parent)
+        dlg.grab_set()
+        frm = ttk.Frame(dlg, padding=16)
+        frm.pack(fill="both", expand=True)
+        names = [rows[i]["name"] for i in idx]
+        ttk.Label(frm, text=names[0] if len(names) == 1 else f"选中的 {len(names)} 个场", style="Title.TLabel").pack(
+            anchor="w")
+        ttk.Label(frm, text="勾上这个场属于的所有类型；一个场可以同时是「母猪场」和「核心母猪场」",
+                  style="Hint.TLabel", wraplength=self.px(280), justify="left").pack(anchor="w", pady=(2, 8))
+        box = ttk.Frame(frm)
+        box.pack(fill="x")
+        state = {}
+
+        def add_row(t):
+            have = sum(t in rows[i]["types"] for i in idx)
+            v = tk.BooleanVar(value=have == len(idx))
+            part = 0 < have < len(idx)
+            state[t] = (v, v.get(), part)
+            ttk.Checkbutton(box, text=t + ("（部分场）" if part else ""), variable=v).pack(anchor="w", pady=1)
+        for t in types:
+            add_row(t)
+        nr = ttk.Frame(frm)
+        nr.pack(fill="x", pady=(10, 0))
+        ttk.Label(nr, text="新类型").pack(side="left")
+        nv = tk.StringVar()
+        ne = ttk.Entry(nr, textvariable=nv, width=14)
+        ne.pack(side="left", padx=6)
+
+        def new_type(_e=None):
+            t = nv.get().strip()
+            if t and t not in state and t not in (ALL_FARMS, G_ANY):
+                types.append(t)
+                add_row(t)
+                state[t][0].set(True)
+            nv.set("")
+        ne.bind("<Return>", new_type)
+        ttk.Button(nr, text="添加", command=new_type).pack(side="left")
+
+        def ok():
+            for t, (v, init, part) in state.items():
+                if v.get() == init:                    # 没动过的不改（「部分场」不勾 = 保持原样）
+                    continue
+                for i in idx:
+                    ts = rows[i]["types"]
+                    if v.get() and t not in ts:
+                        ts.append(t)
+                    elif not v.get() and t in ts:
+                        ts.remove(t)
+            for i in idx:                              # 按类型列表的顺序排
+                rows[i]["types"] = [t for t in types if t in rows[i]["types"]]
+            dlg.destroy()
+            done(idx)
+        bot = ttk.Frame(frm)
+        bot.pack(fill="x", pady=(14, 0))
+        ttk.Button(bot, text="取消", command=dlg.destroy).pack(side="right")
+        ttk.Button(bot, text="确定", style="Accent.TButton", command=ok).pack(side="right", padx=(0, 8))
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
         return dlg
 
     def _edit_list(self, key):
@@ -3815,7 +3913,8 @@ class App:
             "tab": tab,
             "lists": self.lists,
             "farm_accounts": {k: v for k, v in getattr(self, "farm_acct", {}).items() if v},
-            "farms": getattr(self, "farms", []),
+            # type：第一个类型，给 v1.15.0 读（降级时不丢）
+            "farms": [dict(f, type=(f["types"] or [NO_TYPE])[0]) for f in getattr(self, "farms", [])],
             "farm_types": getattr(self, "farm_types", DEFAULT_FARM_TYPES),
             "report_fields": [k for k, v in self.rf_vars.items() if v.get()],
             "report_org": self.r_org.get().strip(),
