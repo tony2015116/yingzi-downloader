@@ -12,6 +12,7 @@
 """
 
 import os
+import yz_clock as clock
 import sys
 import datetime
 import subprocess
@@ -63,7 +64,7 @@ def _month_last(y, m):
 
 def date_range(rule, today=None):
     """按规则算出本次要下载的日期范围 (开始, 结束)。"""
-    today = today or datetime.date.today()
+    today = today or clock.today()
     y = today - datetime.timedelta(days=1)
     if rule == "昨天":
         return y, y
@@ -128,7 +129,7 @@ def is_due(sched, now=None):
     sched = normalize(sched)
     if sched["mode"] != "app" or not sched["templates"]:
         return False
-    now = now or datetime.datetime.now()
+    now = now or clock.now()
     if not _matches(sched, now.date()):
         return False
     at = datetime.datetime.combine(now.date(), parse_time(sched["time"]))
@@ -141,7 +142,7 @@ def next_run(sched, now=None):
     sched = normalize(sched)
     if sched["mode"] == "off" or not sched["templates"]:
         return None
-    now = now or datetime.datetime.now()
+    now = now or clock.now()
     if is_due(sched, now):                  # 已到点、正在等上一批任务做完
         return datetime.datetime.combine(now.date(), parse_time(sched["time"]))
     t = parse_time(sched["time"])
@@ -159,7 +160,8 @@ def describe(sched):
         return "未设置定时下载"
     when = {"daily": "每天", "weekly": f"每{WEEKDAYS[sched['weekday']]}",
             "monthly": f"每月 {sched['monthday']} 日"}[sched["freq"]]
-    return f"{when} {sched['time']} · 下载「{sched['rule']}」· {len(sched['templates'])} 个任务模板"
+    tz = f"（{clock.label(clock.offset())}）" if clock.offset() is not None else ""
+    return f"{when} {sched['time']}{tz} · 下载「{sched['rule']}」· {len(sched['templates'])} 个任务模板"
 
 
 def template_desc(t):
@@ -223,11 +225,23 @@ def launch_command(script=None):
     return f'"{py}" "{os.path.abspath(script or sys.argv[0])}" --run-schedule'
 
 
+def due_today(sched):
+    """按设定时区，今天是不是计划日（每天的计划总是）。"""
+    sched = normalize(sched)
+    return sched["freq"] == "daily" or _matches(sched, clock.today())
+
+
 def schtasks_create_args(sched, command):
     sched = normalize(sched)
     sc = {"daily": "DAILY", "weekly": "WEEKLY", "monthly": "MONTHLY"}[sched["freq"]]
+    at = parse_time(sched["time"])
+    if clock.differs_from_pc():
+        # 设置里选的时区和电脑不同：Windows 计划任务按电脑时间触发，把钟点换算成电脑时间；
+        # 每周 / 每月的计划换算后可能跨到前一天 / 后一天，所以改成每天触发，启动后按设定时区再看今天是不是计划日
+        at, _ = clock.to_pc_time(at)
+        sc = "DAILY"
     args = ["schtasks", "/Create", "/F", "/TN", TASK_NAME, "/TR", command, "/SC", sc,
-            "/ST", parse_time(sched["time"]).strftime("%H:%M")]
+            "/ST", at.strftime("%H:%M")]
     if sc == "WEEKLY":
         args += ["/D", WIN_DAYS[sched["weekday"]]]
     elif sc == "MONTHLY":

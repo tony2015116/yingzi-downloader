@@ -13,6 +13,7 @@
 """
 
 import os
+import yz_clock as clock
 import re
 import sys
 import csv
@@ -1472,7 +1473,7 @@ def _write_record(group, total, rows, parts, path):
     field, a, b = (fld[0], fld[1].isoformat(), fld[2].isoformat()) if fld else ("", "", "")
     append_csv(os.path.join(CONFIG["DOWNLOAD_DIR"], RECORD_NAME),
                ["下载时间", "公司/场", "日期字段", "开始日期", "结束日期", "页面显示条数（参考）", "文件数据行数", "分段数", "保存位置"],
-               [datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), group.get("org", ""), field, a, b,
+               [clock.now().strftime("%Y-%m-%d %H:%M:%S"), group.get("org", ""), field, a, b,
                 "" if total is None else total, "" if rows is None else rows, parts,
                 rel_to(path, CONFIG["DOWNLOAD_DIR"])])
 
@@ -1530,7 +1531,7 @@ def existing_download(group):
 
 def is_recent_month(a, today=None, n=None):
     """a 所在的月是不是最近 n 个已经过完的月（n = 1 时只有上个月）。"""
-    today = today or datetime.date.today()
+    today = today or clock.today()
     n = CONFIG["REFRESH_RECENT_MONTHS"] if n is None else n
     diff = (today.year * 12 + today.month) - (a.year * 12 + a.month)
     return 1 <= diff <= n

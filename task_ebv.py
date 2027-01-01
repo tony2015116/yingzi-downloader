@@ -14,6 +14,7 @@
 """
 
 import os
+import yz_clock as clock
 import re
 import sys
 import time
@@ -258,7 +259,7 @@ def export_batch(driver, codes):
 
 def _unique_stamp(base, stem, count_text):
     """文件名里的下载时间：精确到秒；同一秒里已有同名文件（几乎不会）时再加 _2、_3，绝不覆盖以前的文件。"""
-    stamp = time.strftime("%Y%m%d_%H%M%S")
+    stamp = clock.strftime("%Y%m%d_%H%M%S")
     cand, k = stamp, 1
     while os.path.exists(os.path.join(base, f"{stem}_{count_text}_{cand}.xlsx")):
         k += 1
@@ -269,7 +270,7 @@ def _unique_stamp(base, stem, count_text):
 def write_record(task, page, rows, batches, path):
     append_csv(os.path.join(CONFIG["DOWNLOAD_DIR"], RECORD_NAME),
                ["下载时间", "标签", "国标编码个数", "编码批数", "页面显示条数（参考）", "文件数据行数", "保存位置"],
-               [datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), task.get("tab") or CONFIG["TAB"],
+               [clock.now().strftime("%Y-%m-%d %H:%M:%S"), task.get("tab") or CONFIG["TAB"],
                 len(task["codes"]), batches, "" if page is None else page, "" if rows is None else rows,
                 rel_to(path, CONFIG["DOWNLOAD_DIR"]) if path else "（无数据，未导出）"])
 
@@ -279,11 +280,11 @@ def download_task(driver, task):
     if not codes:
         raise ValueError("育种值查询必须填写国标编码")
     t0 = time.time()
-    today = datetime.date.today()
+    today = clock.today()
     log(f"---- 开始：{task_name(task)} ----")
     base = period_folder(CONFIG["DOWNLOAD_DIR"], today, today)      # 没有日期条件：按下载日期放进年 / 月文件夹
     stem = make_stem(task)
-    work = os.path.join(base, f".{stem}_临时_{time.strftime('%H%M%S')}")
+    work = os.path.join(base, f".{stem}_临时_{clock.strftime('%H%M%S')}")
     os.makedirs(work, exist_ok=True)
     batches = gn.code_batches(codes, CONFIG["CODE_BATCH"])
     if len(batches) > 1:

@@ -28,6 +28,7 @@
 """
 
 import os
+import yz_clock as clock
 import functools
 import re
 import sys
@@ -466,6 +467,7 @@ class App:
         rotated = core.rotate_file(LOG_PATH)               # 日志超过 5 MB 自动换新文件，保留 3 份旧的
         self.log_file = open(LOG_PATH, "a", encoding="utf-8")
         self.settings = load_settings()
+        clock.set_offset(self.settings.get("tz"))            # 时区：日期按钮、日志、文件名、定时下载都按它
         self.theme_choice = self.settings.get("theme", "light")
         if self.theme_choice not in yz_theme.CHOICES:
             self.theme_choice = "light"
@@ -1161,7 +1163,7 @@ class App:
         c1 = self._card(outer)
         c1.grid(row=0, column=0, sticky="ew")
         c1.columnconfigure(0, weight=1)
-        self.nb = TabBar(c1, style="Under.TNotebook")
+        self.nb = TabBar(c1, style="Under.TNotebook", on_change=lambda i: self._auto_clear_done())
         self.nb.grid(row=0, column=0, sticky="ew")
         self._tab_report(self.nb)
         self._tab_transfer(self.nb)
@@ -1294,6 +1296,7 @@ class App:
         self.dir_var = tk.StringVar(value=self.settings.get("download_dir") or default_root())
         self.headless_var = tk.BooleanVar(value=bool(self.settings.get("headless", False)))
         self.keep_login_var = tk.BooleanVar(value=bool(self.settings.get("keep_login", True)))
+        self.auto_clear_var = tk.BooleanVar(value=bool(self.settings.get("auto_clear_done", True)))
         self.api_var = tk.BooleanVar(value=bool(self.settings.get("api_mode", True)))
         self.r_recent = tk.StringVar(value=str(self.settings.get("report_refresh_months", 1)))
         mode = self.settings.get("folder_mode")
@@ -1341,10 +1344,17 @@ class App:
         c_api = ttk.Checkbutton(r, text="接口加速", variable=self.api_var)
         c_api.pack(side="left")
         ttk.Label(r, text="母猪综合查询、猪只转移直接调用导出接口，快几倍", style="Hint.TLabel").pack(side="left", padx=(12, 0))
-        f.columnconfigure(0, weight=1)
-        ttk.Separator(f).grid(row=3, column=0, sticky="ew", pady=8)
         r = ttk.Frame(f)
-        r.grid(row=4, column=0, sticky="w")
+        r.grid(row=3, column=0, sticky="w", pady=2)
+        c_ac = ttk.Checkbutton(r, text="自动清除成功的任务", variable=self.auto_clear_var,
+                               command=self._save_settings)
+        c_ac.pack(side="left")
+        ttk.Label(r, text="全部跑完后切换页签时清掉，失败的留着",
+                  style="Hint.TLabel").pack(side="left", padx=(12, 0))
+        f.columnconfigure(0, weight=1)
+        ttk.Separator(f).grid(row=4, column=0, sticky="ew", pady=8)
+        r = ttk.Frame(f)
+        r.grid(row=5, column=0, sticky="w")
         ttk.Label(r, text="已下载过的整月自动跳过，但最近").pack(side="left")
         sp_r = ttk.Spinbox(r, from_=0, to=12, width=3, textvariable=self.r_recent, justify="center",
                            command=self._save_settings)
@@ -1352,7 +1362,7 @@ class App:
         sp_r.bind("<FocusOut>", lambda e: self._save_settings())
         ttk.Label(r, text="个月仍重新下载（平台可能补录）").pack(side="left")
         ttk.Label(f, text="各下载页共用；某一次想全部重下，在该页勾「这次强制重新下载」。",
-                  style="Hint.TLabel").grid(row=5, column=0, sticky="w", pady=(6, 0))
+                  style="Hint.TLabel").grid(row=6, column=0, sticky="w", pady=(6, 0))
         self.lock_widgets += [c_hl, c_kl, c_api, sp_r]
 
         # ---- 保存位置
@@ -1435,6 +1445,45 @@ class App:
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda e: self._change_theme())
         ttk.Label(r, text="（切换后重启软件生效）", style="Hint.TLabel").pack(side="left", padx=(8, 0))
+        r = ttk.Frame(f)
+        r.pack(anchor="w", pady=(8, 0))
+        ttk.Label(r, text="时区").pack(side="left", padx=(0, 8))
+        names = [self._tz_name(m) for m, _ in clock.CHOICES]
+        self.tz_var = tk.StringVar(value=self._tz_name(clock.offset()))
+        cb = ttk.Combobox(r, textvariable=self.tz_var, values=names, state="readonly", width=26, height=16)
+        cb.pack(side="left")
+        cb.bind("<<ComboboxSelected>>", lambda e: self._change_tz())
+        self.tz_now = ttk.Label(r, style="Hint.TLabel")
+        self.tz_now.pack(side="left", padx=(8, 0))
+        self._tick_tz_now()
+
+    @staticmethod
+    def _tz_name(minutes):
+        name = dict(clock.CHOICES).get(minutes, "跟随电脑")
+        return f"跟随电脑（{clock.label()}）" if minutes is None else name
+
+    def _tick_tz_now(self):
+        """设置页「时区」旁边显示按设定时区的现在时间，每 30 秒刷新。"""
+        try:
+            self.tz_now.configure(text=f"现在 {clock.now():%Y-%m-%d %H:%M}")
+            self.root.after(30000, self._tick_tz_now)
+        except tk.TclError:
+            pass
+
+    def _change_tz(self):
+        """时区：日期按钮、日志和记录的时间、按日期建的文件夹和文件名、定时下载都按它；马上生效。"""
+        name = self.tz_var.get()
+        minutes = next((m for m, _ in clock.CHOICES if self._tz_name(m) == name), None)
+        if minutes == clock.offset():
+            return
+        clock.set_offset(minutes)
+        self._save_settings()
+        self.tz_now.configure(text=f"现在 {clock.now():%Y-%m-%d %H:%M}")
+        self._append_log(f"时区改为「{self._tz_name(minutes)}」，现在是 {clock.now():%Y-%m-%d %H:%M}")
+        self._show_next_run()
+        if self.sched.get("mode") == "windows" and self.sched.get("templates"):
+            ok, msg = sp.register_windows_task(self.sched, __file__)          # 按新时区换算触发时间
+            self._append_log("已按新时区更新 Windows 计划任务" if ok else f"更新 Windows 计划任务失败：{msg}")
 
     def _edit_menu(self, e):
         """输入框右键菜单。粘贴国标编码等只能用 Ctrl+V 不方便，右键也能粘贴。"""
@@ -1570,7 +1619,7 @@ class App:
         ttk.Label(f, text="按季度").grid(row=3, column=0, **lp)
         row = ttk.Frame(f)
         row.grid(row=3, column=1, sticky="w")
-        self.r_year = tk.StringVar(value=str(datetime.date.today().year))
+        self.r_year = tk.StringVar(value=str(clock.today().year))
         sp = ttk.Spinbox(row, from_=2015, to=2100, width=6, textvariable=self.r_year, justify="center",
                          command=self._update_quarter_buttons)
         sp.pack(side="left")
@@ -1603,27 +1652,27 @@ class App:
         self.r_end.set(e.isoformat())
 
     def _r_today(self):
-        t = datetime.date.today()
+        t = clock.today()
         self._set_range(t, t)
 
     def _r_7d(self):
-        t = datetime.date.today()
+        t = clock.today()
         self._set_range(t - datetime.timedelta(days=6), t)
 
     def _r_month(self):
-        t = datetime.date.today()
+        t = clock.today()
         self._set_range(t.replace(day=1), t)
 
     def _r_last_month(self):
-        end = datetime.date.today().replace(day=1) - datetime.timedelta(days=1)
+        end = clock.today().replace(day=1) - datetime.timedelta(days=1)
         self._set_range(end.replace(day=1), end)
 
     def _r_ytd(self):
-        t = datetime.date.today()
+        t = clock.today()
         self._set_range(datetime.date(t.year, 1, 1), t)
 
     def _r_last_year(self):
-        y = datetime.date.today().year - 1
+        y = clock.today().year - 1
         self._set_range(datetime.date(y, 1, 1), datetime.date(y, 12, 31))
 
     def _year_value(self):
@@ -1640,7 +1689,7 @@ class App:
         return datetime.date(y, q * 3 - 2, 1), month_last_day(y, q * 3)
 
     def _update_quarter_buttons(self):
-        today = datetime.date.today()
+        today = clock.today()
         for q, btn in self.q_btns.items():
             _, end = self._quarter_bounds(q)
             btn.state(["!disabled"] if end and today > end else ["disabled"])
@@ -1653,7 +1702,7 @@ class App:
             self._set_range(s, e)
 
     def _r_full_year(self):
-        y, t = self._year_value(), datetime.date.today()
+        y, t = self._year_value(), clock.today()
         if y:
             self._set_range(datetime.date(y, 1, 1), t if y == t.year else datetime.date(y, 12, 31))
 
@@ -1675,7 +1724,7 @@ class App:
         if not orgs:
             messagebox.showwarning("提示", "请选择或输入公司 / 场（场列表为空时请先点「编辑场列表…」）")
             return
-        today = datetime.date.today()
+        today = clock.today()
         if s > today:
             messagebox.showwarning("提示", "开始日期在今天之后，还没有数据")
             return
@@ -1745,7 +1794,7 @@ class App:
 
     # ---------------------------------------------------------------- 猪只转移
     def _tab_transfer(self, nb):
-        today = datetime.date.today()
+        today = clock.today()
         last = self.settings.get("transfer_last") or {}
         f = ttk.Frame(nb, padding=(6, 14, 6, 2))
         nb.add(f, text=tr.TITLE)
@@ -1836,7 +1885,7 @@ class App:
 
     def _update_t_quarters(self):
         """猪只转移的季度按钮：和母猪综合查询一样，还没到或还没过完的季度不能点。"""
-        today = datetime.date.today()
+        today = clock.today()
         try:
             y = int(self.y1.get())
         except (ValueError, tk.TclError):
@@ -1856,26 +1905,26 @@ class App:
             self.range_lbl.configure(text=f"即 {datetime.date(ym[0], ym[1], 1)} 至 {month_last_day(ym[2], ym[3])}")
 
     def _t_this_month(self):
-        t = datetime.date.today()
+        t = clock.today()
         self._set_ym(t.year, t.month, t.year, t.month)
 
     def _t_last_month(self):
-        d = datetime.date.today().replace(day=1) - datetime.timedelta(days=1)
+        d = clock.today().replace(day=1) - datetime.timedelta(days=1)
         self._set_ym(d.year, d.month, d.year, d.month)
 
     def _t_3m(self):
-        t = datetime.date.today()
+        t = clock.today()
         y, m = t.year, t.month - 2
         if m < 1:
             y, m = y - 1, m + 12
         self._set_ym(y, m, t.year, t.month)
 
     def _t_ytd(self):
-        t = datetime.date.today()
+        t = clock.today()
         self._set_ym(t.year, 1, t.year, t.month)
 
     def _t_last_year(self):
-        y = datetime.date.today().year - 1
+        y = clock.today().year - 1
         self._set_ym(y, 1, y, 12)
 
     def _t_quarter(self, q):
@@ -1883,7 +1932,7 @@ class App:
             y = int(self.y1.get())
         except ValueError:
             return
-        if datetime.date.today() <= month_last_day(y, q * 3):
+        if clock.today() <= month_last_day(y, q * 3):
             return
         self._set_ym(y, q * 3 - 2, y, q * 3)
 
@@ -2104,26 +2153,26 @@ class App:
         self.g_end.set(e.isoformat())
 
     def _g_month(self):
-        t = datetime.date.today()
+        t = clock.today()
         self._g_set(t.replace(day=1), t)
 
     def _g_last_month(self):
-        end = datetime.date.today().replace(day=1) - datetime.timedelta(days=1)
+        end = clock.today().replace(day=1) - datetime.timedelta(days=1)
         self._g_set(end.replace(day=1), end)
 
     def _g_3m(self):
-        t = datetime.date.today()
+        t = clock.today()
         y, m = t.year, t.month - 2
         if m < 1:
             y, m = y - 1, m + 12
         self._g_set(datetime.date(y, m, 1), t)
 
     def _g_ytd(self):
-        t = datetime.date.today()
+        t = clock.today()
         self._g_set(datetime.date(t.year, 1, 1), t)
 
     def _g_last_year(self):
-        y = datetime.date.today().year - 1
+        y = clock.today().year - 1
         self._g_set(datetime.date(y, 1, 1), datetime.date(y, 12, 31))
 
     def _g_codes(self):
@@ -2901,6 +2950,19 @@ class App:
             self.tasks = [t for t in self.tasks if t not in done]
             self._reseq()
 
+    def _auto_clear_done(self):
+        """切换功能页签时：任务都跑完了（没有在跑、也没有等待中的），自动清掉成功的任务，失败的留着方便重试。"""
+        if (self.running or not getattr(self, "auto_clear_var", None) or not self.auto_clear_var.get()
+                or not self.tasks):
+            return
+        if any(t["state"] in ("wait", "start") for t in self.tasks):
+            return                                    # 还有没跑的：可能是刚加进来准备一起下载的
+        n = sum(t["state"] in ("ok", "empty", "skip") for t in self.tasks)
+        if n:
+            self._clear_done()
+            self._refresh_count()
+            self._append_log(f"任务已全部跑完，切换页签时自动清除了 {n} 个成功的任务")
+
     def _on_tree_double(self, _event):
         iid = self.tree.focus()
         t = next((t for t in self.tasks if t["iid"] == iid), None)
@@ -2962,12 +3024,14 @@ class App:
             "accounts": list(getattr(self, "accounts", [])),
             "fpf_after": {k: v.get() for k, v in getattr(self, "after_vars", {}).items()},
             "theme": getattr(self, "theme_choice", "light"),
+            "tz": clock.offset(),
             "account_last": self.user_var.get().strip() if self._account(self.user_var.get())
             else self.settings.get("account_last", ""),
             "fav_dirs": list(self.fav_dirs),
             "report_refresh_months": self._apply_refresh_months() if hasattr(self, "r_recent") else 1,
             "headless": bool(self.headless_var.get()),
             "keep_login": bool(self.keep_login_var.get()),
+            "auto_clear_done": bool(self.auto_clear_var.get()) if hasattr(self, "auto_clear_var") else True,
             "api_mode": bool(self.api_var.get()),
             "folder_mode": self._folder_mode(),
             "date_folders": self._folder_mode() == "full",
@@ -3669,7 +3733,7 @@ class App:
                 self._append_log(f"定时下载：使用账号「{acct}」")
             else:
                 self._append_log(f"定时下载：账号「{acct}」没有保存密码，改用当前账号「{self.user_var.get().strip()}」")
-        self.sched["last_run"] = datetime.datetime.now().isoformat(timespec="seconds")
+        self.sched["last_run"] = clock.now().isoformat(timespec="seconds")
         self._save_settings()
         a, b = sp.date_range(self.sched["rule"])
         self._append_log(f"定时下载：日期范围「{self.sched['rule']}」= {a} ~ {b}")
@@ -3879,7 +3943,7 @@ class App:
                 self._append_log("已删除 Windows 计划任务" if ok else f"删除 Windows 计划任务失败：{msg}")
             if new["mode"] == "app" and sp.is_due(new):
                 # 刚设置的时间今天已经过了：不要立刻补跑，从下一次开始
-                new["last_run"] = datetime.datetime.now().isoformat(timespec="seconds")
+                new["last_run"] = clock.now().isoformat(timespec="seconds")
             self.sched = new
             self._save_settings()
             self._show_next_run()
@@ -3909,7 +3973,7 @@ class App:
         dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
 
     def _append_log(self, line):
-        full = f"[{datetime.datetime.now().strftime('%H:%M:%S')}] {line}"
+        full = f"[{clock.now().strftime('%H:%M:%S')}] {line}"
         tag = ()
         if re.search(r"失败|错误|异常|超时", line):
             tag = ("err",)
@@ -3975,7 +4039,7 @@ class App:
             s, e = (_valid_date(p[1]), _valid_date(p[2])) if len(p) in (3, 4) else (None, None)
             if len(p) in (3, 4) and p[0] in rp.DATE_FIELDS and s and e and s <= e:
                 org = p[3] if len(p) == 4 else rp.DEFAULT_ORG
-                for a, b in sp.month_pieces(s, min(e, datetime.date.today())):
+                for a, b in sp.month_pieces(s, min(e, clock.today())):
                     self._add_report_task(org, p[0], a, b)
             else:
                 bad.append(item)
@@ -4074,6 +4138,11 @@ class App:
         if "--run-schedule" in args:
             # 由 Windows 计划任务启动：按保存的计划运行，跑完自动退出
             self._append_log(f"由计划任务启动：{sp.describe(self.sched)}")
+            if clock.differs_from_pc() and not sp.due_today(self.sched):
+                # 选了别的时区时计划任务每天都触发（见 schtasks_create_args），不是计划日就直接退出
+                self._append_log(f"按设定时区（{clock.label(clock.offset())}）今天不是计划日，程序自动退出")
+                self.root.after(1500, self._on_close)
+                return
             self.root.after(800, lambda: self._run_schedule(auto=True) or self._after_auto_run())
             return
         if self.tasks:

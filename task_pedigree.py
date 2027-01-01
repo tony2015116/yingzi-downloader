@@ -22,6 +22,7 @@
 """
 
 import os
+import yz_clock as clock
 import re
 import sys
 import csv
@@ -474,7 +475,7 @@ def merge_with_source(pieces, out):
 # 一个任务：循环查完所有编码
 # =====================================================================
 def _unique_folder(base, stem):
-    stamp = time.strftime("%Y%m%d_%H%M%S")
+    stamp = clock.strftime("%Y%m%d_%H%M%S")
     cand, k = os.path.join(base, f"{stem}_{stamp}"), 1
     while os.path.exists(cand):
         k += 1
@@ -485,7 +486,7 @@ def _unique_folder(base, stem):
 def write_record(task, found, rows, queries, path):
     append_csv(os.path.join(CONFIG["DOWNLOAD_DIR"], RECORD_NAME),
                ["下载时间", "国标编码个数", "找到", "未找到", "场", "在场状态", "查询次数", "合并后条数", "保存位置"],
-               [datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), len(task["codes"]), found,
+               [clock.now().strftime("%Y-%m-%d %H:%M:%S"), len(task["codes"]), found,
                 len(task["codes"]) - found, "；".join(task["farms"]), task["status"], queries,
                 "" if rows is None else rows, rel_to(path, CONFIG["DOWNLOAD_DIR"]) if path else "（无数据）"])
 
@@ -511,7 +512,7 @@ def download_task(driver, task):
         folder = st_["folder"]
         log(f"接着上次的进度查：已找到 {len(st_['where'])} 个，已查过 {st_['queries']} 次，不再重查")
     else:
-        base = period_folder(CONFIG["DOWNLOAD_DIR"], datetime.date.today(), datetime.date.today())
+        base = period_folder(CONFIG["DOWNLOAD_DIR"], clock.today(), clock.today())
         folder = _unique_folder(base, stem)
         st_ = _RESUME[key] = {"folder": folder, "remaining": {c.upper(): c for c in codes}, "where": {},
                               "pieces": [], "queries": 0, "seq": 0, "tried": {}}

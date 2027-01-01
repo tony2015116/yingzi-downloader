@@ -18,6 +18,7 @@
 """
 
 import os
+import yz_clock as clock
 import re
 import sys
 import csv
@@ -1149,7 +1150,7 @@ def _collect(driver, cond, work, pieces, ctx, depth=0):
         if cond.get("start"):
             a, b = _date(cond["start"]), _date(cond["end"])
         else:
-            a, b = _date(CONFIG["SPLIT_START"]), datetime.date.today()
+            a, b = _date(CONFIG["SPLIT_START"]), clock.today()
             ctx.setdefault("undated_total", e.total)
             log(f"没有填{lab}日期但数据超过上限：改为按{lab}日期 {a} ~ {b} 分段导出"
                 f"（{lab}日期为空或早于 {a} 的记录导不出来，结束时会核对条数）")
@@ -1356,7 +1357,7 @@ def write_record(task, page, rows, batches, parts, path):
     append_csv(os.path.join(CONFIG["DOWNLOAD_DIR"], RECORD_NAME),
                ["下载时间", "性状", lab["farm_label"], f"{lab['date_label']}开始日期", f"{lab['date_label']}结束日期",
                 "国标编码个数", "编码批数", "文件段数", "页面显示条数（参考）", "文件数据行数", "保存位置"],
-               [datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), task["trait"], task["farm"] or "不限",
+               [clock.now().strftime("%Y-%m-%d %H:%M:%S"), task["trait"], task["farm"] or "不限",
                 task["start"] or "不限", task["end"] or "不限", len(task["codes"]) or "不限", batches, parts,
                 "" if page is None else page, "" if rows is None else rows,
                 rel_to(path, CONFIG["DOWNLOAD_DIR"]) if path else "（无数据，未导出）"])
@@ -1366,7 +1367,7 @@ def download_task(driver, task):
     """下载一个任务，返回 {"path", "total", "rows", "parts"}；没有数据返回 None。"""
     task = norm_task(task)
     t0 = time.time()
-    today = datetime.date.today()
+    today = clock.today()
     if task["end"] and _date(task["end"]) > today:
         if _date(task["start"]) > today:
             log(f"{TRAITS[task['trait']]['date_label']}日期 {task['start']} 还没到，跳过")

@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import hashlib
+import yz_clock as clock
 import http.client
 import json
 import os
@@ -87,7 +88,7 @@ def note(text: str) -> None:
     try:
         base = exe_dir() if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
         with open(base / "更新记录.log", "a", encoding="utf-8") as f:
-            f.write(f"[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}] {text}\n")
+            f.write(f"[{clock.now():%Y-%m-%d %H:%M:%S}] {text}\n")
     except OSError:
         pass
 

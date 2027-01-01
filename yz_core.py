@@ -8,6 +8,7 @@
 """
 
 import os
+import yz_clock as clock
 import re
 import sys
 import csv
@@ -135,7 +136,7 @@ def perf(step, seconds, result=""):
                 w = csv.writer(f)
                 if new:
                     w.writerow(["时间", "功能", "步骤", "秒", "结果"])
-                w.writerow([datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), PERF["feature"], step,
+                w.writerow([clock.now().strftime("%Y-%m-%d %H:%M:%S"), PERF["feature"], step,
                             f"{seconds:.2f}", result])
     except Exception:
         pass
@@ -262,7 +263,7 @@ def _first_existing(paths):
 
 
 def log(msg):
-    line = f"[{time.strftime('%H:%M:%S')}] {msg}"
+    line = f"[{clock.strftime('%H:%M:%S')}] {msg}"
     try:
         print(line, flush=True)
     except Exception:
@@ -976,7 +977,7 @@ def save_debug(driver, tag):
     try:
         d = CONFIG.get("DEBUG_DIR") or os.path.join(data_dir(), "debug")
         os.makedirs(d, exist_ok=True)
-        base = os.path.join(d, f"{time.strftime('%Y%m%d_%H%M%S')}_{sanitize(tag)[:40]}")
+        base = os.path.join(d, f"{clock.strftime('%Y%m%d_%H%M%S')}_{sanitize(tag)[:40]}")
         driver.save_screenshot(base + ".png")
         with open(base + ".html", "w", encoding="utf-8") as f:
             f.write(driver.page_source)
