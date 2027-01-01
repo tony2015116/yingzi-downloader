@@ -165,6 +165,11 @@ def describe(sched):
 
 
 def template_desc(t):
+    d = _template_desc(t)
+    return d + (f" · {t['account']}" if (t.get("account") or "").strip() else "")
+
+
+def _template_desc(t):
     if t["kind"] == "report":
         return f"母猪综合查询 · {t.get('org') or '当前公司'} · {t['field']}"
     if t["kind"] == "transfer":
@@ -188,29 +193,39 @@ def expand(templates, rule, today=None):
     a, b = date_range(rule, today)
     out = []
     for t in templates:
-        if t["kind"] == "report":
-            for x, y in month_pieces(a, b):          # 含完整月的范围（上月以外的季度、本年至今……）按月拆开
-                out.append(("report", {"org": t.get("org", ""), "field": t["field"],
-                                       "start": x.isoformat(), "end": y.isoformat()}))
-        elif t["kind"] == "transfer":
-            for x, y in (split_months(a, b) if t.get("split") else [(a, b)]):
-                out.append(("transfer", {"farm": t["farm"], "start": x.isoformat(), "end": y.isoformat()}))
-        elif t["kind"] == "sow":
-            out.append(("sow", {"farm": t["farm"], "stage": t["stage"]}))
-        elif t["kind"] == "ebv":
-            out.append(("ebv", {"codes": tuple(t.get("codes") or ())}))
-        elif t["kind"] == "pedigree":
-            out.append(("pedigree", {"codes": tuple(t.get("codes") or ()), "farms": tuple(t.get("farms") or ()),
-                                     "status": t.get("status") or "在场优先，再查离场"}))
-        elif t["kind"] == "genetic":
-            base = {"trait": t.get("trait") or "生长性状", "farm": t.get("farm", ""),
-                    "codes": tuple(t.get("codes") or ())}
-            if not t.get("dated", True):
-                out.append(("genetic", dict(base, start="", end="")))
-            else:
-                for x, y in (split_months(a, b) if t.get("split") else [(a, b)]):
-                    out.append(("genetic", dict(base, start=x.isoformat(), end=y.isoformat())))
+        n0 = len(out)
+        _expand_one(t, a, b, out)
+        acct = (t.get("account") or "").strip()
+        if acct:                                  # 模板记住的账号（不同场用不同账号）跟到每个任务上
+            for _k, params in out[n0:]:
+                params["account"] = acct
     return out
+
+
+def _expand_one(t, a, b, out):
+    """一个模板 → 追加到 out 的任务。"""
+    if t["kind"] == "report":
+        for x, y in month_pieces(a, b):          # 含完整月的范围（上月以外的季度、本年至今……）按月拆开
+            out.append(("report", {"org": t.get("org", ""), "field": t["field"],
+                                   "start": x.isoformat(), "end": y.isoformat()}))
+    elif t["kind"] == "transfer":
+        for x, y in (split_months(a, b) if t.get("split") else [(a, b)]):
+            out.append(("transfer", {"farm": t["farm"], "start": x.isoformat(), "end": y.isoformat()}))
+    elif t["kind"] == "sow":
+        out.append(("sow", {"farm": t["farm"], "stage": t["stage"]}))
+    elif t["kind"] == "ebv":
+        out.append(("ebv", {"codes": tuple(t.get("codes") or ())}))
+    elif t["kind"] == "pedigree":
+        out.append(("pedigree", {"codes": tuple(t.get("codes") or ()), "farms": tuple(t.get("farms") or ()),
+                                 "status": t.get("status") or "在场优先，再查离场"}))
+    elif t["kind"] == "genetic":
+        base = {"trait": t.get("trait") or "生长性状", "farm": t.get("farm", ""),
+                "codes": tuple(t.get("codes") or ())}
+        if not t.get("dated", True):
+            out.append(("genetic", dict(base, start="", end="")))
+        else:
+            for x, y in (split_months(a, b) if t.get("split") else [(a, b)]):
+                out.append(("genetic", dict(base, start=x.isoformat(), end=y.isoformat())))
 
 
 # ---------------------------------------------------------------- Windows 任务计划程序

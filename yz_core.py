@@ -2224,6 +2224,48 @@ def run_tasks(tasks, adapter, username=None, password=None, status_fn=None, what
     return results
 
 
+def run_accounts(batches, status_fn=None):
+    """不同账号的任务分批跑：batches = [(账号, 密码, segments), ...]，segments 同 run_all。
+    每批用自己的账号登录（记住的登录状态按账号分开放，见 _account_root），一批做完关掉浏览器再换下一个账号。
+    某个账号登录不了（密码错等）只把它这一批标成失败，其他账号照常下载。status_fn(全局序号, 总数, state, info)。"""
+    total = sum(len(t) for _, _, segs in batches for _, t in segs)
+    results, offset = [], 0
+    multi = len(batches) > 1
+    for bi, (user, pwd, segments) in enumerate(batches, 1):
+        if _stopped():
+            break
+        n = sum(len(t) for _, t in segments)
+        done = set()
+
+        def fn(i, _n, st, info=None, o=offset):
+            if st in ("ok", "empty", "fail"):
+                done.add(i)
+            if status_fn:
+                status_fn(o + i, total, st, info)
+        if multi:
+            log(f"======== 第 {bi}/{len(batches)} 批：账号「{user}」，{n} 个任务 ========")
+            if bi > 1:
+                log(f"换账号「{user}」：用它自己的登录状态重新打开浏览器")
+        if not pwd:
+            msg = f"账号「{user}」没有保存密码，跳过这一批（在「设置 › 账号」里填好密码后点「保存账号」）"
+            log(msg)
+            for i in range(1, n + 1):
+                fn(i, n, "fail", msg)
+            offset += n
+            continue
+        try:
+            results += run_all(segments, user, pwd, fn)
+        except LoginFatal as e:
+            if not multi:
+                raise
+            log(f"账号「{user}」登录不了，跳过这一批，其他账号继续：{e}")
+            for i in range(1, n + 1):
+                if i not in done:
+                    fn(i, n, "fail", f"账号「{user}」登录失败：{str(e)[:60]}")
+        offset += n
+    return results
+
+
 def run_all(segments, username=None, password=None, status_fn=None):
     """多个功能连续执行、共用一个浏览器：功能之间只回首页，不重启浏览器、不重新登录。
     segments：[(adapter, tasks), ...]；status_fn(全局序号, 总数, state, info)。返回所有成功结果。"""
