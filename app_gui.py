@@ -3589,11 +3589,29 @@ class App:
             self._save_dir_now()
 
     def _open_dir(self):
-        d = self.dir_var.get().strip()
-        if d and os.path.isdir(d):
-            _open_path(d)
-        else:
+        """打开下载目录：在「数据下载」页时打开当前功能页签的文件夹（如 …\\猪只转移），
+        这个功能还没下载过（文件夹还没建）就打开下载主目录。"""
+        root = self.dir_var.get().strip()
+        if not root or not os.path.isdir(root):
             messagebox.showinfo("提示", "下载目录还不存在，开始下载后会自动创建。")
+            return
+        d, name = root, ""
+        try:
+            on_download = self.main_nb.index(self.main_nb.select()) == 0
+            i = self.nb.index_current()
+        except (tk.TclError, AttributeError):
+            on_download, i = False, None
+        if on_download and i is not None and 0 <= i < len(KIND_ORDER):
+            kind = KIND_ORDER[i]
+            name = KINDS[kind][0]
+            sub = self._kind_dir(root, kind)
+            if os.path.isdir(sub):
+                d = sub
+        _open_path(d)
+        if name and d == root and self._folder_mode() != "flat":
+            self.status_var.set(f"「{name}」还没有下载过，已打开下载主目录")
+        else:
+            self.status_var.set(f"已打开：{d}")
 
     # ================================================================ 运行
     def _set_running(self, flag):
