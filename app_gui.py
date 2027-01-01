@@ -63,6 +63,7 @@ APP_TITLE = "影子科技 · 养殖数据批量下载器"
 KINDS = {"report": (rp.TITLE, rp), "transfer": (tr.TITLE, tr), "sow": (sw.TITLE, sw), "genetic": (gn.TITLE, gn),
          "ebv": (ev.TITLE, ev), "pedigree": (pd.TITLE, pd)}
 KIND_ORDER = ["report", "transfer", "sow", "genetic", "ebv", "pedigree"]
+ACCT_AUTO = "按场自动选"              # 页签上「账号」的默认选项
 ALL_FARMS = "（场列表中全部场）"
 LIST_REPORT = rp.TITLE             # 母猪综合查询的公司 / 场列表
 LIST_TRANSFER = tr.TITLE           # 猪只转移的场列表；母猪档案每个阶段各有一份（以阶段名为键）
@@ -370,6 +371,49 @@ def split_names(text):
     return [x.strip() for x in re.split(r"[;；,，、\n]+", text or "") if x.strip()]
 
 
+GROUP_RE = re.compile(r"^\s*[【\[]\s*(.+?)\s*[】\]]\s*$")      # 场列表里的分组标题：【账号】
+
+
+def parse_farm_groups(text, skip=()):
+    """场列表文本 → (场名列表, {场名: 账号})。
+    「【账号】」开一组，下面的场都用这个账号，直到下一组；最上面没分组的场不指定账号（用当前账号）。
+    一行里也可以用 ; ，、 隔开多个场。重复的场只保留第一次（账号以第一次为准）。"""
+    names, acct, cur = [], {}, None
+    for line in (text or "").splitlines():
+        m = GROUP_RE.match(line)
+        if m:
+            cur = m.group(1).strip() or None
+            continue
+        for n in split_names(line):
+            if n in skip or n in names:
+                continue
+            names.append(n)
+            if cur:
+                acct[n] = cur
+    return names, acct
+
+
+def format_farm_groups(names, acct):
+    """(场名列表, {场名: 账号}) → 场列表文本：先列不指定账号的场，再按账号分组（组的顺序按第一次出现）。"""
+    acct = acct or {}
+    plain = [n for n in names if not acct.get(n)]
+    groups = {}
+    for n in names:
+        if acct.get(n):
+            groups.setdefault(acct[n], []).append(n)
+    parts = ["\n".join(plain)] if plain else []
+    parts += [f"【{a}】\n" + "\n".join(ns) for a, ns in groups.items()]
+    return "\n\n".join(parts)
+
+
+def group_accounts(tasks, current=""):
+    """按账号分批：返回 [(账号, [任务, ...]), ...]，账号顺序按任务里第一次出现；没记账号的任务用 current。"""
+    out = {}
+    for t in tasks:
+        out.setdefault((t.get("account") or current or "").strip(), []).append(t)
+    return list(out.items())
+
+
 def _open_path(path):
     try:
         if os.name == "nt":
@@ -482,6 +526,11 @@ class App:
                       LIST_PEDIGREE: list(saved.get(LIST_PEDIGREE) or [])}
         for st in sw.STAGE_NAMES:
             self.lists[st] = list(saved.get(st) or sw.CONFIG["FARMS"])
+        # 场 → 账号（场列表里「【账号】」分组）：{场列表名: {场名: 账号}}
+        fa = self.settings.get("farm_accounts") or {}
+        self.farm_acct = {k: {f: a for f, a in (fa.get(k) or {}).items() if isinstance(a, str) and a.strip()}
+                          for k in self.lists}
+        self.acct_rows = {}
 
         root.title(APP_TITLE)
         set_icon(root)
@@ -1171,6 +1220,7 @@ class App:
         self._tab_genetic(self.nb)
         self._tab_ebv(self.nb)
         self._tab_pedigree(self.nb)
+        self._add_acct_rows()
         try:
             self.nb.select(int(self.settings.get("tab", 0)))
         except Exception:
@@ -1768,11 +1818,12 @@ class App:
         tr.CONFIG["REFRESH_RECENT_MONTHS"] = n
         return n
 
-    def _add_report_task(self, org, fld, a, b, force=False):
+    def _add_report_task(self, org, fld, a, b, force=False, account=None):
         """添加一个母猪综合查询任务。返回 True = 新添加；False = 列表里已有；"skip" = 以前已下载过，标为跳过。
         先按当前「保存到」目录检查是否已下载过（整月、且不是最近要刷新的月份才跳过）。"""
         tag = f"{a:%Y年%m月}" if sp.is_full_month(a, b) else f"{a} ~ {b}"
-        t, new = self._add("report", f"{org} · {fld}  {tag}", org=org, field=fld,
+        t, new = self._add("report", f"{org} · {fld}  {tag}", account=account or self._acct_for("report", LIST_REPORT, org),
+                           org=org, field=fld,
                            start=a.isoformat(), end=b.isoformat())
         if not new and not (force and t["state"] == "skip"):
             return False
@@ -1974,9 +2025,10 @@ class App:
         if force:
             self.t_force.set(False)
 
-    def _add_transfer_task(self, fm, a, b, force=False):
+    def _add_transfer_task(self, fm, a, b, force=False, account=None):
         """添加一个猪只转移任务。返回 True / False（已在列表）/ "skip"（以前已完整下完的整月）。"""
-        t, new = self._add("transfer", f"{fm}  {a} ~ {b}", farm=fm, start=a.isoformat(), end=b.isoformat())
+        t, new = self._add("transfer", f"{fm}  {a} ~ {b}", account=account or self._acct_for("transfer", LIST_TRANSFER, fm),
+                           farm=fm, start=a.isoformat(), end=b.isoformat())
         if not new and not (force and t["state"] == "skip"):
             return False
         info = None
@@ -2047,7 +2099,8 @@ class App:
                 return
             plan += [(fm, st) for fm in farms]
             self._remember_farms(st, farms)
-        added = sum(1 for fm, st in plan if self._add("sow", f"{fm} · {st}", farm=fm, stage=st)[1])
+        added = sum(1 for fm, st in plan if self._add("sow", f"{fm} · {st}", account=self._acct_for("sow", st, fm),
+                                                       farm=fm, stage=st)[1])
         self._after_add(added, len(plan) - added)
 
     # ---------------------------------------------------------------- 遗传性状查询
@@ -2256,7 +2309,8 @@ class App:
         for fm in farms:
             for a, b in ranges:
                 t = gn.make_task(fm, a, b, codes, trait)
-                if self._add("genetic", gn.task_name(t), trait=trait, farm=fm, start=a, end=b, codes=tuple(codes))[1]:
+                if self._add("genetic", gn.task_name(t), account=self._acct_for("genetic", LIST_GENETIC, fm),
+                             trait=trait, farm=fm, start=a, end=b, codes=tuple(codes))[1]:
                     added += 1
                 else:
                     dup += 1
@@ -2370,7 +2424,7 @@ class App:
                                                      f"将忽略这些内容，只用 {len(codes)} 个编码。继续吗？"):
             return
         t = ev.make_task(codes)
-        added = self._add("ebv", ev.task_name(t), codes=tuple(codes))[1]
+        added = self._add("ebv", ev.task_name(t), account=self._acct_for("ebv", "", ""), codes=tuple(codes))[1]
         self._after_add(int(added), int(not added))
 
     # ---------------------------------------------------------------- 系谱查询
@@ -2514,11 +2568,18 @@ class App:
                                                      f"将忽略这些内容，只用 {len(codes)} 个编码。继续吗？"):
             return
         status = self.p_status.get() if self.p_status.get() in pd.STATUS_ORDER else pd.STATUS_DEFAULT
-        t = pd.make_task(codes, farms, status)
-        added = self._add("pedigree", pd.task_name(t), codes=tuple(t["codes"]), farms=tuple(t["farms"]),
-                          status=status)[1]
+        # 选的场分属不同账号时拆开：每个账号一个任务，只查它自己的场
+        by_acct = {}
+        for fm in farms:
+            by_acct.setdefault(self._acct_for("pedigree", LIST_PEDIGREE, fm), []).append(fm)
+        added = dup = 0
+        for acct, fms in by_acct.items():
+            t = pd.make_task(codes, fms, status)
+            new = self._add("pedigree", pd.task_name(t), account=acct, codes=tuple(t["codes"]),
+                            farms=tuple(t["farms"]), status=status)[1]
+            added, dup = added + int(new), dup + int(not new)
         self._remember_farms(LIST_PEDIGREE, farms)
-        self._after_add(int(added), int(not added))
+        self._after_add(added, dup)
 
     # ---------------------------------------------------------------- 场列表
     def _choices(self, key):
@@ -2575,31 +2636,79 @@ class App:
         frm = ttk.Frame(dlg, padding=16)
         frm.pack(fill="both", expand=True)
         ttk.Label(frm, text=f"「{key}」的场列表", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(frm, text="每行一个场名，必须与页面上「测定猪场」下拉里的名称完全一致：" if key == LIST_GENETIC
-                  else "每行一个场名，必须与页面右上角场选择框里的名称完全一致：").pack(anchor="w", pady=(4, 0))
+        ttk.Label(frm, text=("每行一个场名，必须与页面上「测定猪场」下拉里的名称完全一致。" if key == LIST_GENETIC
+                             else "每行一个场名，必须与页面右上角场选择框里的名称完全一致。")
+                  + "\n用「【账号】」开一组，下面的场都用这个账号，直到下一组；最上面没分组的场用当前账号：",
+                  justify="left").pack(anchor="w", pady=(4, 0))
         txt = tk.Text(frm, width=40, height=14, font=self.F(10), relief="flat", borderwidth=0,
                       highlightthickness=1, highlightbackground=C["line"], highlightcolor=C["accent"],
                       padx=8, pady=6, selectbackground=C["select"])
         txt.pack(fill="both", expand=True, pady=(6, 8))
-        txt.insert("1.0", "\n".join(self.lists[key]))
+        txt.tag_configure("grp", foreground=C["accent"], font=self.F(10, "bold"))
+
+        def paint(*_):
+            """分组标题「【账号】」标成绿色粗体。"""
+            txt.tag_remove("grp", "1.0", "end")
+            for i, line in enumerate(txt.get("1.0", "end-1c").split("\n"), 1):
+                if GROUP_RE.match(line):
+                    txt.tag_add("grp", f"{i}.0", f"{i}.end")
+
+        def put(text):
+            txt.delete("1.0", "end")
+            txt.insert("1.0", text)
+            paint()
+        put(format_farm_groups(self.lists[key], self.farm_acct.get(key)))
+        txt.bind("<KeyRelease>", paint, add="+")
+        txt.bind("<<Paste>>", lambda e: txt.after_idle(paint), add="+")
         txt.focus_set()
         bar = ttk.Frame(frm)
         bar.pack(fill="x")
 
         def copy_from(src):
-            txt.delete("1.0", "end")
-            txt.insert("1.0", "\n".join(self.lists[src]))
+            put(format_farm_groups(self.lists[src], self.farm_acct.get(src)))
 
         def save():
-            names = []
-            for n in split_names(txt.get("1.0", "end")):
-                if n != ALL_FARMS and n not in names:
-                    names.append(n)
+            names, acct = parse_farm_groups(txt.get("1.0", "end"), skip=(ALL_FARMS,))
             self.lists[key] = names
+            self.farm_acct[key] = acct
             self._refresh_farm_boxes()
             self._save_settings()
-            self.status_var.set(f"「{key}」场列表已保存，共 {len(names)} 个场")
+            self._acct_hint()
+            n_acct = len(set(acct.values()))
+            self.status_var.set(f"「{key}」场列表已保存，共 {len(names)} 个场"
+                                + (f"，其中 {len(acct)} 个场指定了账号（{n_acct} 个账号）" if acct else ""))
             dlg.destroy()
+
+        # 不用手写：选中几行场名 → 归到某个账号（自动整理成分组格式）
+        NONE = "（不指定，用当前账号）"
+        helper = ttk.Frame(frm)
+        helper.pack(fill="x", pady=(8, 0), side="bottom")
+        hv = tk.StringVar(value=NONE)
+        ttk.Label(helper, text="不用手写：选中几行场名，").pack(side="left")
+        hcb = ttk.Combobox(helper, textvariable=hv, state="readonly", width=20,
+                           values=[NONE] + self._account_names())
+        hcb.pack(side="left", padx=4)
+
+        def assign():
+            try:
+                a, b = txt.index("sel.first"), txt.index("sel.last")
+            except tk.TclError:
+                a = b = txt.index("insert")             # 没选中：就用光标所在的这一行
+            lines = txt.get(f"{a} linestart", f"{b} lineend")
+            picked = [n for line in lines.split("\n") if not GROUP_RE.match(line) for n in split_names(line)]
+            if not picked:
+                return
+            names, acct = parse_farm_groups(txt.get("1.0", "end"), skip=(ALL_FARMS,))
+            to = hv.get()
+            for n in picked:
+                if n not in names:
+                    names.append(n)
+                if to == NONE:
+                    acct.pop(n, None)
+                else:
+                    acct[n] = to
+            put(format_farm_groups(names, acct))
+        ttk.Button(helper, text="把选中的场归到这个账号", command=assign).pack(side="left", padx=4)
 
         for o in [k for k in self.lists if k != key]:
             ttk.Button(bar, text=f"复制「{o}」", command=lambda o=o: copy_from(o)).pack(side="left", padx=(0, 4))
@@ -2654,11 +2763,12 @@ class App:
         outer.add(f, weight=3)
         f.rowconfigure(0, weight=1)
         f.columnconfigure(0, weight=1)
-        cols = ("seq", "kind", "desc", "status", "count", "elapsed", "file")
-        heads = {"seq": "#", "kind": "功能", "desc": "任务内容", "status": "状态", "count": "数量（条）",
+        cols = ("seq", "kind", "desc", "acct", "status", "count", "elapsed", "file")
+        heads = {"seq": "#", "kind": "功能", "desc": "任务内容", "acct": "账号", "status": "状态", "count": "数量（条）",
                  "elapsed": "耗时", "file": "保存位置 / 说明"}
         # 最后一列会自动拉宽填满（_fill_tree_width）；这里只是最小宽度，不让表格把窗口撑得太宽
-        widths = {"seq": 42, "kind": 100, "desc": 320, "status": 110, "count": 100, "elapsed": 72, "file": 220}
+        widths = {"seq": 42, "kind": 100, "desc": 320, "acct": 110, "status": 110, "count": 100, "elapsed": 72,
+                  "file": 220}
         self.col_widths = widths
         box = tk.Frame(f, bg=C["card"], highlightthickness=0)
         box.grid(row=0, column=0, sticky="nsew")
@@ -2671,6 +2781,7 @@ class App:
             self.tree.column(c, width=int(self.px(widths[c]) * self.zoom), minwidth=self.px(36),
                              anchor="w" if c in ("file", "desc") else "center", stretch=False)
         self.tree.tag_configure("odd", background=C["stripe"])          # 先配：后配的标签优先，状态底色盖过斑马纹
+        self.tree.tag_configure("batch", foreground=C["muted"], background=C["head"])     # 按账号分批的标题行
         for st, color in STATE_COLOR.items():
             if st in STATE_BG:
                 self.tree.tag_configure(st, foreground=color, background=STATE_BG[st])
@@ -2873,7 +2984,7 @@ class App:
 
     def _row_values(self, t, seq):
         info = os.path.basename(t["path"]) if t["path"] else t.get("note", "")
-        return (seq, KINDS[t["kind"]][0], t["desc"], STATE_TEXT.get(t["state"], t["state"]),
+        return (seq, KINDS[t["kind"]][0], t["desc"], t.get("account", ""), STATE_TEXT.get(t["state"], t["state"]),
                 t["count"], t["elapsed"], info)
 
     def _render(self, t):
@@ -2901,17 +3012,136 @@ class App:
         self._show_pills({"all": n, "ok": ok, "run": run, "skip": skip, "fail": fail})
         self.count_var.set((f"已下载 {rows:,} 条  ·  " if rows else "") + "、".join(kinds))
 
-    def _add(self, kind, desc, **params):
-        """返回 (任务, 是否新添加)；同样的任务已在列表里时返回已有的那个。"""
-        key = (kind,) + tuple(sorted(params.items()))
+    def _add(self, kind, desc, account=None, **params):
+        """返回 (任务, 是否新添加)；同样的任务（含账号）已在列表里时返回已有的那个。
+        account：这个任务用哪个账号下载；不给 = 当前账号（设置 › 账号 里选中的）。"""
+        account = (account or self._current_account()).strip()
+        key = (kind,) + tuple(sorted(params.items())) + (("account", account),)
         old = next((t for t in self.tasks if t["key"] == key), None)
         if old is not None:
             return old, False
         t = dict(params, kind=kind, key=key, desc=desc, state="wait", path="", count="", elapsed="", note="",
-                 n=None)
+                 n=None, account=account)
         t["iid"] = self.tree.insert("", "end", values=self._row_values(t, len(self.tasks) + 1), tags=("wait",))
         self.tasks.append(t)
+        self._regroup()
         return t, True
+
+    # ---------------------------------------------------------------- 多个账号：任务按场用不同账号
+    def _current_account(self):
+        return self.user_var.get().strip() if hasattr(self, "user_var") else ""
+
+    def _account_names(self):
+        names = [a["user"] for a in self.accounts]
+        cur = self._current_account()
+        return names + ([cur] if cur and cur not in names else [])
+
+    def _acct_for(self, kind, list_key, farm):
+        """这个功能、这个场的任务用哪个账号：页签上「账号」选了具体账号就用它；
+        选「按场自动选」时用场列表里给这个场指定的账号，没指定就用当前账号。"""
+        row = self.acct_rows.get(kind)
+        v = row[0].get().strip() if row else ACCT_AUTO
+        if v and v != ACCT_AUTO:
+            return v
+        return (self.farm_acct.get(list_key) or {}).get(farm) or self._current_account()
+
+    def _acct_row(self, f, row, kind, farms_fn, span=1):
+        """在页签表单的第 row 行插入「账号」一行（原来这一行及以下的控件往下挪一行）。
+        farms_fn() -> [(场列表名, 场名), ...]：当前选的场，用来显示按场自动选的结果。"""
+        for w in f.grid_slaves():
+            gi = w.grid_info()
+            if int(gi["row"]) >= row:
+                w.grid_configure(row=int(gi["row"]) + 1)
+        ttk.Label(f, text="账号").grid(row=row, column=0, sticky="w", padx=(0, 10), pady=3)
+        r = ttk.Frame(f)
+        r.grid(row=row, column=1, columnspan=span, sticky="ew", pady=3)
+        v = tk.StringVar(value=ACCT_AUTO)
+        cb = ttk.Combobox(r, textvariable=v, state="readonly", width=16)
+        cb.configure(postcommand=lambda: cb.configure(values=[ACCT_AUTO] + self._account_names()))
+        cb.pack(side="left")
+        hint = ttk.Label(r, text="", style="Hint.TLabel")
+        hint.pack(side="left", padx=(10, 0))
+        self.acct_rows[kind] = (v, farms_fn, hint)
+        v.trace_add("write", lambda *a: self._acct_hint(kind))
+        self.lock_widgets.append(cb)
+
+    def _add_acct_rows(self):
+        """各下载页签加「账号」一行（不同场用不同账号时按场自动选）。"""
+        tabs = [self.nb.nametowidget(t) for t in self.nb.tabs()]
+        one = lambda key, var: (lambda: [(key, fm) for fm in self._parse_farms(var.get(), key)])
+        self._acct_row(tabs[0], 1, "report", one(LIST_REPORT, self.r_org))
+        self._acct_row(tabs[1], 1, "transfer", one(LIST_TRANSFER, self.t_farm))
+
+        def sow_farms():
+            return [(st, fm) for st in sw.STAGE_NAMES if self.stage_vars[st].get()
+                    for fm in self._parse_farms(self.stage_farm_vars[st].get(), st)]
+        self._acct_row(tabs[2], len(sw.STAGE_NAMES), "sow", sow_farms, span=4)
+
+        def genetic_farms():
+            fm = self.g_farm.get().strip()
+            return [] if fm in ("", G_ANY) else [(LIST_GENETIC, x) for x in self._parse_farms(fm, LIST_GENETIC)]
+        self._acct_row(tabs[3], 2, "genetic", genetic_farms, span=3)
+        self._acct_row(tabs[4], 2, "ebv", lambda: [])
+        self._acct_row(tabs[5], 3, "pedigree", one(LIST_PEDIGREE, self.p_farm))
+        watch = [self.r_org, self.t_farm, self.g_farm, self.p_farm, self.user_var]
+        watch += list(self.stage_vars.values()) + list(self.stage_farm_vars.values())
+        for var in watch:
+            var.trace_add("write", lambda *a: self.root.after_idle(self._acct_hint))
+        self._acct_hint()
+        self.nb.fit_height()
+
+    def _acct_hint(self, kind=None):
+        """「账号」一行右边的说明：按场自动选时每个场会用哪个账号。"""
+        for k in ([kind] if kind else list(self.acct_rows)):
+            v, farms_fn, hint = self.acct_rows[k]
+            try:
+                farms = farms_fn() or []
+            except Exception:
+                farms = []
+            cur = self._current_account() or "（未填）"
+            if v.get() and v.get() != ACCT_AUTO:
+                text = f"这里添加的任务都用「{v.get()}」"
+            elif not farms:
+                text = f"用当前账号「{cur}」；场列表里用「【账号】」分组的场会自动用对应账号"
+            else:
+                used = {}
+                for key, fm in farms:
+                    used.setdefault(self._acct_for(k, key, fm), []).append(fm)
+                if len(used) == 1:
+                    a, fms = next(iter(used.items()))
+                    src = "场列表里指定" if any((self.farm_acct.get(key) or {}).get(fm) for key, fm in farms) \
+                        else "当前账号"
+                    text = (f"按场自动选：{fms[0]} → {a}（{src}）" if len(fms) == 1
+                            else f"按场自动选：{len(fms)} 个场都用「{a}」（{src}）")
+                else:
+                    text = "按场自动选：" + "、".join(f"「{a}」{len(fms)} 个场" for a, fms in used.items()) \
+                        + "，添加后按账号分开"
+            try:
+                hint.configure(text=text)
+            except tk.TclError:
+                pass
+
+    def _regroup(self):
+        """任务列表里有不止一个账号时：同一账号的任务排在一起，每组前面加一行「第 n 批：账号（几个任务）」。"""
+        for iid in getattr(self, "group_rows", []):
+            if self.tree.exists(iid):
+                self.tree.delete(iid)
+        self.group_rows = []
+        groups = group_accounts(self.tasks, self._current_account())
+        if len(groups) > 1:
+            self.tasks = [t for _, ts in groups for t in ts]
+        pos = 0
+        for bi, (acct, ts) in enumerate(groups, 1):
+            if len(groups) > 1:
+                iid = self.tree.insert("", pos, values=("", "", f"第 {bi} 批：{acct or '（未填账号）'}（{len(ts)} 个任务）",
+                                                       "", "", "", "", ""), tags=("batch",))
+                self.group_rows.append(iid)
+                pos += 1
+            for t in ts:
+                self.tree.move(t["iid"], "", pos)
+                pos += 1
+        for t in self.tasks:
+            self._render(t)
 
     def _after_add(self, added, dup):
         self._refresh_count()
@@ -2919,8 +3149,7 @@ class App:
         self.status_var.set(f"已添加 {added} 个任务" + (f"，跳过 {dup} 个重复任务" if dup else ""))
 
     def _reseq(self):
-        for t in self.tasks:
-            self._render(t)
+        self._regroup()
         self._refresh_count()
 
     def _del_selected(self):
@@ -2938,6 +3167,7 @@ class App:
             return
         self.tree.delete(*self.tree.get_children())
         self.tasks.clear()
+        self.group_rows = []
         self._refresh_count()
         self.status_var.set("已清空任务列表")
 
@@ -3040,6 +3270,7 @@ class App:
             "log_open": bool(getattr(self, "log_open", False)),
             "tab": tab,
             "lists": self.lists,
+            "farm_accounts": {k: v for k, v in getattr(self, "farm_acct", {}).items() if v},
             "report_fields": [k for k, v in self.rf_vars.items() if v.get()],
             "report_org": self.r_org.get().strip(),
             "report_last": {"start": self.r_start.get().strip(), "end": self.r_end.get().strip()},
@@ -3426,12 +3657,31 @@ class App:
         if not run:
             warn("没有要运行的任务")
             return False
-        user, pwd = self.user_var.get().strip(), self.pwd_var.get().strip()
-        if not user or not pwd:
-            warn("请填写账号和密码（或检查程序目录的 .env）")
-            if not auto:
-                self.pwd_entry.focus_set()
-            return False
+        # 不同场用不同账号：按账号分批，每批用那个账号的密码（当前账号用输入框里的，其他用保存的）
+        groups = group_accounts(run, self._current_account())
+        batches_acct = [(acct, self._password_for(acct)) for acct, _ in groups]
+        if len(groups) == 1:
+            user, pwd = batches_acct[0]
+            if not user or not pwd:
+                warn("请填写账号和密码（或检查程序目录的 .env）")
+                if not auto:
+                    self.pwd_entry.focus_set()
+                return False
+        else:
+            missing = [a for a, p in batches_acct if not p]
+            if missing:
+                msg = "、".join(f"「{a or '（未填）'}」" for a in missing)
+                if auto:
+                    self._append_log(f"定时下载：账号 {msg} 没有保存密码，它们的任务会标为失败，其他账号照常下载")
+                elif not messagebox.askyesno(
+                        "有账号没有密码",
+                        f"账号 {msg} 没有保存密码，它们的任务会标为失败。\n"
+                        "要先去「设置 › 账号」填好密码并「保存账号」吗？\n\n"
+                        "选「是」= 先不下载；选「否」= 其他账号照常下载。"):
+                    pass
+                else:
+                    return False
+        run = [t for _, ts in groups for t in ts]
         root_dir = os.path.abspath(self.dir_var.get().strip() or default_root())
         if not dir_usable(root_dir):
             if auto:
@@ -3452,16 +3702,20 @@ class App:
         self.dir_var.set(root_dir)
         self._save_settings()
 
-        # 同一功能的任务排在一起连续执行（减少来回切换页面），功能顺序按列表中首次出现的顺序
-        order = list(dict.fromkeys(t["kind"] for t in run))
-        run.sort(key=lambda t: order.index(t["kind"]))
-        segments, offset = [], 0
-        for kind in order:
-            items = [t for t in run if t["kind"] == kind]
-            segments.append((kind, [self._payload(t) for t in items], offset))
-            offset += len(items)
-            # 只给本次要运行的功能指定目录；文件夹等真正保存文件时才创建，不再预先建好所有功能的文件夹
-            KINDS[kind][1].CONFIG["DOWNLOAD_DIR"] = self._kind_dir(root_dir, kind)
+        # 先按账号分批；每批里同一功能的任务排在一起连续执行（减少来回切换页面），功能顺序按首次出现的顺序
+        batches, ordered, offset = [], [], 0
+        for (acct, items_), (_a, pwd_) in zip(groups, batches_acct):
+            order = list(dict.fromkeys(t["kind"] for t in items_))
+            segs = []
+            for kind in order:
+                items = [t for t in items_ if t["kind"] == kind]
+                segs.append((kind, [self._payload(t) for t in items], offset))
+                ordered += items
+                offset += len(items)
+                # 只给本次要运行的功能指定目录；文件夹等真正保存文件时才创建，不再预先建好所有功能的文件夹
+                KINDS[kind][1].CONFIG["DOWNLOAD_DIR"] = self._kind_dir(root_dir, kind)
+            batches.append((acct, pwd_, segs))
+        run = ordered
 
         core.CONFIG["KEEP_LOGIN"] = bool(self.keep_login_var.get())
         core.CONFIG["API_MODE"] = bool(self.api_var.get())
@@ -3494,9 +3748,13 @@ class App:
             self.after_snapshot, self.after_dirs = {}, {}
             self._append_log(f"警告：下载后整理的设置有误，本次不整理（{type(e).__name__}: {e}）")
         self._set_running(True)
-        self._append_log(f"开始下载 {len(run)} 个任务（{'后台运行' if core.HEADLESS else '显示浏览器'}）")
+        self._append_log(f"开始下载 {len(run)} 个任务（{'后台运行' if core.HEADLESS else '显示浏览器'}）"
+                         + (f"，分 {len(batches)} 批：" + " → ".join(f"{a}（{sum(len(p) for _, p, _ in sg)} 个）"
+                                                                   for a, _, sg in batches)
+                            if len(batches) > 1 else ""))
+        self.batch_bounds = [(a, sum(len(p) for _, p, _ in sg)) for a, _, sg in batches]
         try:
-            self.worker = threading.Thread(target=self._work, args=(user, pwd, segments), daemon=True)
+            self.worker = threading.Thread(target=self._work, args=(batches,), daemon=True)
             self.worker.start()
         except Exception as e:                      # 启动不了也要回到可操作状态，不能一直显示「正在启动」
             self._append_log(f"启动下载失败：{type(e).__name__}: {e}")
@@ -3504,7 +3762,19 @@ class App:
             return False
         return True
 
-    def _work(self, user, pwd, segments):
+    def _password_for(self, acct):
+        """账号的密码：当前账号用输入框里的；其他账号用保存的（解不开 / 没保存为空）。"""
+        acct = (acct or "").strip()
+        if acct and acct == self._current_account() and self.pwd_var.get().strip():
+            return self.pwd_var.get().strip()
+        a = self._account(acct)
+        try:
+            return core.decrypt_password(a.get("pwd") or "") if a else ""
+        except Exception:
+            return ""
+
+    def _work(self, batches):
+        segments = [sg for _, _, segs in batches for sg in segs]
         def hook(line):
             self.msg_q.put(("log", re.sub(r"^\[\d{2}:\d{2}:\d{2}\]\s*", "", line)))
 
@@ -3521,8 +3791,8 @@ class App:
                 got.append(index[i - 1])
         try:
             # 所有功能共用一个浏览器：一个功能做完只回首页，再进入下一个功能，不重启浏览器、不重新登录
-            res = core.run_all([(KINDS[kind][1].ADAPTER, payloads) for kind, payloads, _ in segments], user, pwd,
-                               status_fn=status)
+            res = core.run_accounts([(u, p, [(KINDS[kind][1].ADAPTER, payloads) for kind, payloads, _ in segs])
+                                     for u, p, segs in batches], status_fn=status)
             n_ok = len(res)
             if got and not (core.STOP_EVENT is not None and core.STOP_EVENT.is_set()):
                 self.msg_q.put(("note", "正在整理下载的数据 …"))
@@ -3587,6 +3857,15 @@ class App:
                 head = f"正在下载第 {max(idx, 1)}/{total} 个任务"
                 if self.cur_task is not None:
                     head += f"（{KINDS[self.cur_task['kind']][0]}）"
+            bounds = getattr(self, "batch_bounds", [])
+            if len(bounds) > 1:                     # 按账号分批时：第几批、哪个账号
+                idx = self.run_list.index(self.cur_task) + 1 if self.cur_task in self.run_list else self.done_count + 1
+                end = 0
+                for bi, (acct, n) in enumerate(bounds, 1):
+                    end += n
+                    if idx <= end:
+                        head += f" · 第 {bi}/{len(bounds)} 批（{acct}）"
+                        break
             self.status_var.set(f"{head} · 已用时 {core.fmt_secs(now - self.run_t0)}")
         if self.cur_task is not None and self.cur_t0:
             self.cur_task["elapsed"] = core.fmt_secs(now - self.cur_t0)
@@ -3743,14 +4022,16 @@ class App:
         for kind, params in sp.expand(self.sched["templates"], self.sched["rule"]):
             if kind == "report":
                 a_, b_ = datetime.date.fromisoformat(params["start"]), datetime.date.fromisoformat(params["end"])
-                if self._add_report_task(params["org"], params["field"], a_, b_) == "skip":
+                if self._add_report_task(params["org"], params["field"], a_, b_,
+                                         account=params.get("account")) == "skip":
                     n_skip += 1
                     continue
                 desc = f"{params['org']} · {params['field']}  " + \
                     (f"{a_:%Y年%m月}" if sp.is_full_month(a_, b_) else f"{a_} ~ {b_}")
             elif kind == "transfer":
                 if self._add_transfer_task(params["farm"], datetime.date.fromisoformat(params["start"]),
-                                           datetime.date.fromisoformat(params["end"])) == "skip":
+                                           datetime.date.fromisoformat(params["end"]),
+                                           account=params.get("account")) == "skip":
                     n_skip += 1
                     continue
                 desc = f"{params['farm']}  {params['start']} ~ {params['end']}"
@@ -3763,7 +4044,9 @@ class App:
                 desc = pd.task_name(pd.make_task(list(params["codes"]), list(params["farms"]), params["status"]))
             else:
                 desc = f"{params['farm']} · {params['stage']}"
-            t, _ = self._add(kind, desc, **params)
+            params = dict(params)
+            acct_ = params.pop("account", None)
+            t, _ = self._add(kind, desc, account=acct_, **params)
             if t not in objs:
                 objs.append(t)
         self._refresh_count()
@@ -3791,6 +4074,7 @@ class App:
                 tp = {"kind": "pedigree", "codes": list(t["codes"]), "farms": list(t["farms"]), "status": t["status"]}
             else:
                 tp = {"kind": "sow", "farm": t["farm"], "stage": t["stage"]}
+            tp["account"] = t.get("account") or ""           # 模板记住任务的账号，定时运行时按账号分批
             if tp not in out:
                 out.append(tp)
         return out
@@ -3896,7 +4180,8 @@ class App:
         ttk.Button(bar, text="删除选中", command=remove).pack(side="left", padx=6)
         ttk.Label(frm, text="任务模板只记录「功能 + 公司/场 + 字段/阶段」，不记日期；\n每次运行时按上面的日期范围现算。"
                            "先在主界面把要定时下载的任务加到列表（日期随便选），再点「用当前任务列表生成」。"
-                           f"\n使用账号：主界面当前选中的「{self.user_var.get().strip() or '（未填）'}」（需先「保存账号」）。",
+                           "\n使用账号：每个模板用生成时任务记住的账号（列表每行末尾），到点按账号分批、自动换账号；"
+                           f"\n没记账号的旧模板用主界面当前选中的「{self.user_var.get().strip() or '（未填）'}」。账号都要先「保存账号」。",
                   style="Hint.TLabel").grid(row=5, column=1, sticky="w")
 
         def collect():
