@@ -899,29 +899,47 @@ class App:
         # 下拉框、年份框的细箭头（自己画；clam 的箭头要占很高，控件压不矮）。元素名以 downarrow / uparrow 结尾，
         # 点击箭头的默认行为（展开下拉、加减年份）照旧
         k = self.px(1)
-        cw, chh, sw_, sh_ = round(18 * k), max(6, round(8 * k)), round(14 * k), max(4, round(5 * k))
+        cw, chh, sw_, sh_ = round(18 * k), max(6, round(8 * k)), round(18 * k), max(6, round(7 * k))
         arrows = {
             "Yz.chev.downarrow": (chevron_image(self.root, cw, chh, [(5 * k, 2 * k), (9 * k, 6 * k), (13 * k, 2 * k)],
                                                 C["muted"], 1.6 * k), cw),
-            "Yz.spin.uparrow": (chevron_image(self.root, sw_, sh_, [(4 * k, 4.2 * k), (7 * k, 1.2 * k),
-                                                                     (10 * k, 4.2 * k)], C["muted"], 1.4 * k), sw_),
-            "Yz.spin.downarrow": (chevron_image(self.root, sw_, sh_, [(4 * k, .8 * k), (7 * k, 3.8 * k),
-                                                                       (10 * k, .8 * k)], C["muted"], 1.4 * k), sw_),
+            # 年份框上下箭头：和下拉箭头一样大（宽 8、高 4），上下各占一半高度
+            "Yz.spin.uparrow": (chevron_image(self.root, sw_, sh_, [(5 * k, 5.5 * k), (9 * k, 1.5 * k),
+                                                                     (13 * k, 5.5 * k)], C["muted"], 1.6 * k), sw_),
+            "Yz.spin.downarrow": (chevron_image(self.root, sw_, sh_, [(5 * k, 1.5 * k), (9 * k, 5.5 * k),
+                                                                       (13 * k, 1.5 * k)], C["muted"], 1.6 * k), sw_),
         }
         self._round["arrows"] = [im for im, _ in arrows.values()]
+        try:
+            line = tkfont.Font(root=self.root, font=self.F(9)).metrics("linespace")
+        except Exception:
+            line = round(self.px(16))
+        r1_ = self._field_r1
+        full = 2 * r1_ + line + 2 * ((round(self.px(27)) - 2 * r1_ - line) // 2)   # 和输入框同样的实际高度
+        half = (full - 4) // 2                                                  # 年份框上下箭头各占一半
         for name, (im, w_) in arrows.items():
             try:
-                style.element_create(name, "image", im, sticky="", width=w_, height=1)   # 高度不撑大控件
+                style.element_create(name, "image", im, sticky="", width=w_,
+                                     height={"Yz.spin.uparrow": half, "Yz.spin.downarrow": full - 4 - half}.get(name, 1))   # 下拉箭头高度不撑大控件
             except tk.TclError:
                 pass
         style.layout("TCombobox", [("Yz.field.bg", {"sticky": "nswe", "children": [
             ("Yz.chev.downarrow", {"side": "right", "sticky": "ns"}),
             ("Combobox.padding", {"expand": "1", "sticky": "nswe", "children": [
                 ("Combobox.textarea", {"sticky": "nswe"})]})]})])
-        style.layout("TSpinbox", [("Yz.field.bg", {"sticky": "nswe", "children": [
+        # 年份框的底图：圆角一样，但上下只留 2 像素内边距，箭头才放得下标准大小
+        r1 = self._field_r1
+        fi = self._round["field"]
+        try:
+            style.element_create("Yz.spinfield.bg", "image", fi[0], ("disabled", fi[3]), ("focus", fi[1]),
+                                 border=r1, padding=(r1, 2, 2, 2), sticky="nsew",
+                                 width=2 * r1 + 4, height=2 * r1 + 4)
+        except tk.TclError:
+            pass
+        style.layout("TSpinbox", [("Yz.spinfield.bg", {"sticky": "nswe", "children": [
             ("null", {"side": "right", "sticky": "ns", "children": [
-                ("Yz.spin.uparrow", {"side": "top", "expand": "1", "sticky": "nswe"}),
-                ("Yz.spin.downarrow", {"side": "bottom", "expand": "1", "sticky": "nswe"})]}),
+                ("Yz.spin.uparrow", {"side": "top", "sticky": "nswe"}),
+                ("Yz.spin.downarrow", {"side": "bottom", "sticky": "nswe"})]}),
             ("Spinbox.padding", {"sticky": "nswe", "children": [("Spinbox.textarea", {"sticky": "nswe"})]})]})])
         style.layout("Under.TNotebook.Tab", [("Yz.tab.bg", {"sticky": "nswe", "children": [
             ("Notebook.padding", {"side": "top", "sticky": "nswe", "children": [
@@ -1041,6 +1059,8 @@ class App:
             style.map(w, bordercolor=[("focus", A)], lightcolor=[("focus", P)],
                       fieldbackground=[("readonly", P), ("disabled", C["disabled_bg"])],
                       foreground=[("disabled", C["faint"])])
+        sy = py + getattr(self, "_field_r1", 9) - 2                           # 年份框底图上下只留 2
+        style.configure("TSpinbox", padding=(4, sy, 4, sy - 1))
         style.configure("TCombobox", bordercolor=P, arrowsize=self.px(12))   # 下拉箭头融进圆角框里
         # 选中文字的底色：clam 默认失去焦点时是深灰色块（下拉选完后整段文字被灰底盖住）。
         # 只读下拉框不显示选中底色；可输入的下拉框在输入时用浅绿色，离开后不显示
@@ -3558,6 +3578,13 @@ class App:
         v.trace_add("write", lambda *a: self._acct_hint(kind))
         self.lock_widgets.append(cb)
 
+    def _space_rows(self, f):
+        """表单各行上下留 3 像素：输入框、日期框和灰色快捷按钮一样高（27），不留空就上下贴在一起。"""
+        for w in f.grid_slaves():
+            gi = w.grid_info()
+            if int(gi.get("column", 0)) >= 1 and str(gi.get("pady", "0")) in ("0", "0 0"):
+                w.grid_configure(pady=3)
+
     def _add_acct_rows(self):
         """各下载页签加「账号」一行（不同场用不同账号时按场自动选）。"""
         tabs = [self.nb.nametowidget(t) for t in self.nb.tabs()]
@@ -3576,6 +3603,8 @@ class App:
         self._acct_row(tabs[3], 2, "genetic", genetic_farms)
         self._acct_row(tabs[4], 2, "ebv", lambda: [])
         self._acct_row(tabs[5], 3, "pedigree", one(LIST_PEDIGREE, self.p_farm))
+        for t in tabs:
+            self._space_rows(t)
         watch = [self.r_org, self.t_farm, self.g_farm, self.p_farm, self.user_var]
         watch += list(self.stage_vars.values()) + list(self.stage_farm_vars.values())
         for var in watch:
