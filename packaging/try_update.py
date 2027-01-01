@@ -15,7 +15,7 @@ import time
 import zipfile
 from pathlib import Path
 
-EXE = "影子科技数据下载器"
+EXE = "FPF数据助手"
 
 
 def variant(package, version, changes):
@@ -58,12 +58,12 @@ def main(program, package):
         assert run("--update", variant(package, "99.0.0", {})) == 0, "更新没有装上"
         assert current.read_text(encoding="utf-8") == "99.0.0"
         assert run("--selftest", "--out", out) == 0
-        assert "影子科技数据下载器 99.0.0" in report(), report()
+        assert "FPF数据助手 99.0.0" in report(), report()
         # 正在用的版本坏了：exe 退回上一个版本
         for p in (program / "app" / "99.0.0").rglob("app_gui*"):
             p.unlink()
         assert run("--selftest", "--out", out) == 0
-        assert f"影子科技数据下载器 {first}" in report(), report()
+        assert f"FPF数据助手 {first}" in report(), report()
     finally:
         if log.exists():
             print(log.read_text(encoding="utf-8").encode("ascii", "backslashreplace").decode())

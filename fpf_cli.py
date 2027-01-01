@@ -2,9 +2,9 @@
 """
 数据处理的命令行（来自独立版 FPF 数据处理工具的 main.py，参数和输出不变）。
 
-    影子科技数据下载器.exe --cli 文件或文件夹 ... -o 输出路径 [--task sow|transfer|archive] [选项]
-    影子科技数据下载器.exe --judge S332 托美 SYX32      (品种品系判定)
-    影子科技数据下载器.exe --fpf-help                    (查看全部选项)
+    FPF数据助手.exe --cli 文件或文件夹 ... -o 输出路径 [--task sow|transfer|archive] [选项]
+    FPF数据助手.exe --judge S332 托美 SYX32      (品种品系判定)
+    FPF数据助手.exe --fpf-help                    (查看全部选项)
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from fpf.app_io import (APP_NAME, APP_VERSION, log_path_for, parse_sheet, report
 # 命令行
 # ==============================================================================
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="影子科技数据下载器", description=f"{APP_NAME} v{APP_VERSION}")
+    p = argparse.ArgumentParser(prog="FPF数据助手", description=f"{APP_NAME} v{APP_VERSION}")
     p.add_argument("--cli", nargs="+", metavar="PATH", help="xlsx 文件或文件夹(可多个)")
     p.add_argument("--task", default="sow", choices=["sow", "transfer", "archive", "genetic", "ebv", "pedigree"],
                    help="sow=母猪综合查询(默认), transfer=猪只转移, archive=母猪档案; "

@@ -105,3 +105,4 @@ footer{background:var(--ink);color:var(--land);padding:36px 0;font-size:15px}
 footer a{color:inherit}
 footer .wrap{display:flex;flex-wrap:wrap;gap:12px 32px;justify-content:space-between}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:400;color:var(--muted)}.stack td:empty{display:none}}
+.kicker{margin:10px 0 0;font-size:22px;font-weight:700;color:var(--accent,#0f7a3c)}

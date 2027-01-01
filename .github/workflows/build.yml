@@ -83,7 +83,7 @@ jobs:
       - name: 自检
         shell: pwsh
         run: |
-          $p = Start-Process -Wait -PassThru -FilePath "dist/yingzi-downloader/影子科技数据下载器.exe" -ArgumentList "--selftest", "--out", "selftest"
+          $p = Start-Process -Wait -PassThru -FilePath "dist/yingzi-downloader/FPF数据助手.exe" -ArgumentList "--selftest", "--out", "selftest"
           Get-Content selftest/selftest.txt -Encoding utf8 | ForEach-Object { Write-Output "::notice title=selftest::$_" }
           if ($p.ExitCode -ne 0) { Write-Output "::error title=selftest::exit code $($p.ExitCode)"; exit 1 }
 
@@ -112,7 +112,8 @@ jobs:
           gh release download "v$last" --pattern yingzi-downloader-windows.zip --dir last-release
           if ($LASTEXITCODE) { Write-Output "::notice title=update::v$last 没有可下载的 zip"; exit 0 }
           Expand-Archive last-release/yingzi-downloader-windows.zip last-release
-          $exe = "last-release/yingzi-downloader/影子科技数据下载器.exe"
+          $exe = "last-release/yingzi-downloader/FPF数据助手.exe"
+          if (-not (Test-Path $exe)) { $exe = "last-release/yingzi-downloader/影子科技数据下载器.exe" }   # 改名前的版本
           if (-not (Test-Path $exe)) { Write-Output "::notice title=update::v$last 还不是文件夹版，用户需要安装一次完整的程序"; exit 0 }
           $p = Start-Process -Wait -PassThru -FilePath $exe -ArgumentList "--update", "$PWD\yingzi-downloader-update.zip"
           $level = if ($p.ExitCode -eq 0) { "notice" } else { "warning" }
@@ -130,11 +131,13 @@ jobs:
           New-Item -ItemType Directory -Force setup-test/_internal | Out-Null
           Set-Content setup-test/_internal/old.txt "old"
           Set-Content setup-test/影子科技下载器设置.json "{}"
+          Set-Content setup-test/影子科技数据下载器.exe "old exe"
           $p = Start-Process -Wait -PassThru -FilePath ./yingzi-downloader-setup.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$PWD\setup-test"
           if ($p.ExitCode -ne 0) { Write-Output "::error title=setup::exit code $($p.ExitCode)"; exit 1 }
           if (Test-Path setup-test/_internal/old.txt) { Write-Output "::error title=setup::旧文件没有删掉"; exit 1 }
           if (-not (Test-Path setup-test/影子科技下载器设置.json)) { Write-Output "::error title=setup::用户设置被删了"; exit 1 }
-          $p = Start-Process -Wait -PassThru -FilePath "setup-test/影子科技数据下载器.exe" -ArgumentList "--selftest", "--out", "setup-out"
+          if (Test-Path setup-test/影子科技数据下载器.exe) { Write-Output "::error title=setup::改名前的程序文件没有删掉"; exit 1 }
+          $p = Start-Process -Wait -PassThru -FilePath "setup-test/FPF数据助手.exe" -ArgumentList "--selftest", "--out", "setup-out"
           Get-Content setup-out/selftest.txt -Encoding utf8 | ForEach-Object { Write-Output "::notice title=setup::$_" }
           if ($p.ExitCode -ne 0) { exit 1 }
           $p = Start-Process -Wait -PassThru -FilePath setup-test/unins000.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES"

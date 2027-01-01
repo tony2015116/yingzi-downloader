@@ -7,11 +7,11 @@
 
 [Setup]
 AppId={{3D8C6A51-0B7E-4F2C-9C64-2B1F5E7A9D13}
-AppName=影子科技数据下载器
+AppName=FPF数据助手
 AppVersion={#Version}
-AppVerName=影子科技数据下载器 {#Version}
+AppVerName=FPF数据助手 {#Version}
 AppPublisherURL=https://github.com/tony2015116/yingzi-downloader
-DefaultDirName={localappdata}\Programs\影子科技数据下载器
+DefaultDirName={localappdata}\Programs\FPF数据助手
 DisableProgramGroupPage=yes
 DisableDirPage=no
 DirExistsWarning=no
@@ -19,7 +19,7 @@ UsePreviousAppDir=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-UninstallDisplayIcon={app}\影子科技数据下载器.exe
+UninstallDisplayIcon={app}\FPF数据助手.exe
 SetupIconFile=icon.ico
 CloseApplications=yes
 Compression=lzma2/ultra64
@@ -95,16 +95,22 @@ Name: desktopicon; Description: "在桌面创建快捷方式"
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
 Type: filesandordirs; Name: "{app}\app"
+; 改名前（影子科技数据下载器）的程序文件和开始菜单 / 桌面快捷方式
+Type: files; Name: "{app}\影子科技数据下载器.exe"
+Type: files; Name: "{userprograms}\影子科技数据下载器.lnk"
+Type: files; Name: "{userdesktop}\影子科技数据下载器.lnk"
 
 [Files]
 Source: "dist\yingzi-downloader\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{userprograms}\影子科技数据下载器"; Filename: "{app}\影子科技数据下载器.exe"; AppUserModelID: "tony2015116.YingziDownloader"
-Name: "{userdesktop}\影子科技数据下载器"; Filename: "{app}\影子科技数据下载器.exe"; AppUserModelID: "tony2015116.YingziDownloader"; Tasks: desktopicon
+Name: "{userprograms}\FPF数据助手"; Filename: "{app}\FPF数据助手.exe"; AppUserModelID: "tony2015116.YingziDownloader"
+Name: "{userdesktop}\FPF数据助手"; Filename: "{app}\FPF数据助手.exe"; AppUserModelID: "tony2015116.YingziDownloader"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\影子科技数据下载器.exe"; Description: "打开影子科技数据下载器"; Flags: nowait postinstall skipifsilent
+; 设过「Windows 计划任务」的：让计划任务指向改名后的程序（没设就什么也不做）
+Filename: "{app}\FPF数据助手.exe"; Parameters: "--refresh-schedule"; Flags: runhidden waituntilterminated
+Filename: "{app}\FPF数据助手.exe"; Description: "打开 FPF数据助手"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"

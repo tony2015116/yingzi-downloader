@@ -196,21 +196,25 @@ def _app_dir():
 
 
 DATA_ENV = "YINGZI_DATA_DIR"
-DATA_NAME = "影子科技数据下载器"
+DATA_NAME = "FPF数据助手"
+OLD_DATA_NAMES = ["影子科技数据下载器"]       # 改名前的数据文件夹：第一次启动时整个改名过来
+SETTINGS_NAME, OLD_SETTINGS_NAME = "FPF数据助手设置.json", "影子科技下载器设置.json"
+LOG_NAME, OLD_LOG_NAME = "FPF数据助手.log", "影子科技下载器.log"
 # 安装目录里以前放的用户数据：搬到数据文件夹
-USER_FILES = ["影子科技下载器设置.json", "下载器设置.json", "猪只转移下载器设置.json", "母猪档案下载器设置.json",
-              ".env", "性能记录.csv", "接口记录.jsonl", "影子科技下载器.log"]
+USER_FILES = [SETTINGS_NAME, OLD_SETTINGS_NAME, "下载器设置.json", "猪只转移下载器设置.json", "母猪档案下载器设置.json",
+              ".env", "性能记录.csv", "接口记录.jsonl", LOG_NAME, OLD_LOG_NAME]
 USER_DIRS = ["browser_profile", "debug"]
 
 
 def data_dir():
     """用户数据（设置、保存的账号、记住的登录、日志、诊断记录）放的地方。
-    安装版放在 %LOCALAPPDATA%\\影子科技数据下载器，不在安装目录里：卸载重装、换安装位置都不会丢。
+    安装版放在 %LOCALAPPDATA%\\FPF数据助手，不在安装目录里：卸载重装、换安装位置都不会丢。
+    改名前的 %LOCALAPPDATA%\\影子科技数据下载器 第一次启动时整个改名过来（改不了就继续用旧的）。
     源码运行放在源码文件夹（和以前一样）。可用环境变量 YINGZI_DATA_DIR 指定。"""
     d = os.environ.get(DATA_ENV)
     if not d:
         if getattr(sys, "frozen", False) and os.name == "nt":
-            d = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), DATA_NAME)
+            d = _renamed_dir(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"))
         else:
             d = _app_dir()
     try:
@@ -218,6 +222,37 @@ def data_dir():
     except OSError:
         d = _app_dir()
     return d
+
+
+def _renamed_dir(base):
+    """base 下的数据文件夹：新名字已有就用它；没有但有改名前的，整个改名过来；改名失败（被占用等）继续用旧的。"""
+    new = os.path.join(base, DATA_NAME)
+    if os.path.isdir(new):
+        return new
+    # 小更新安装前的试启动（--selftest / --update）时旧版本还开着：先不改名，用旧文件夹，下次正常启动再改
+    trial = any(a in sys.argv for a in ("--selftest", "--update")) or os.environ.get("YINGZI_APP")
+    for name in OLD_DATA_NAMES:
+        old = os.path.join(base, name)
+        if os.path.isdir(old):
+            if trial:
+                return old
+            try:
+                os.rename(old, new)
+                return new
+            except OSError:
+                return old
+    return new
+
+
+def renamed_file(folder, new_name, old_name):
+    """数据文件夹里的文件改名（设置、日志）：新名字没有、旧名字有时改名过来。返回该用的路径。"""
+    new, old = os.path.join(folder, new_name), os.path.join(folder, old_name)
+    if not os.path.exists(new) and os.path.isfile(old):
+        try:
+            os.rename(old, new)
+        except OSError:
+            return old
+    return new
 
 
 def _env_path():
