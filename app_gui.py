@@ -1276,12 +1276,14 @@ class App:
         self.main_nb.add(outer, text="数据下载")
         self.proc_frame = ttk.Frame(self.main_nb, padding=(10, 10, 10, 6))
         self.main_nb.add(self.proc_frame, text="数据处理")
-        self.settings_frame = ttk.Frame(self.main_nb, style="Window.TFrame", padding=(10, 10, 10, 10))
+        self.settings_frame = ttk.Frame(self.main_nb, style="Window.TFrame")
         self.main_nb.add(self.settings_frame, text="设置")
         self.proc = None
         self.main_nb.bind("<<NotebookTabChanged>>", self._on_main_tab)
 
-        self._build_settings_page(self.settings_frame)     # 先建设置页：页头要显示里面的账号、目录
+        # 设置页内容多：窗口矮时可以上下滚动（内容放得下时不显示滚动条）
+        settings_inner = self._scroll_page(self.settings_frame)
+        self._build_settings_page(settings_inner)          # 先建设置页：页头要显示里面的账号、目录
 
         outer.columnconfigure(0, weight=1)
         outer.rowconfigure(1, weight=1)
@@ -1404,6 +1406,45 @@ class App:
                 wait.destroy()
         self.root.after(30, build)
 
+    def _scroll_page(self, holder):
+        """在 holder 里放一个可上下滚动的区域，返回放内容的框（宽度跟着窗口）。"""
+        holder.rowconfigure(0, weight=1)
+        holder.columnconfigure(0, weight=1)
+        cv = tk.Canvas(holder, highlightthickness=0, borderwidth=0, background=C["window"])
+        cv.grid(row=0, column=0, sticky="nsew")
+        sb = ttk.Scrollbar(holder, orient="vertical", command=cv.yview)
+        inner = ttk.Frame(cv, style="Window.TFrame", padding=(10, 10, 10, 10))
+        win = cv.create_window(0, 0, window=inner, anchor="nw")
+
+        def layout(_e=None):
+            need = inner.winfo_reqheight()
+            have = cv.winfo_height()
+            cv.itemconfigure(win, width=cv.winfo_width(), height=max(need, have))
+            cv.configure(scrollregion=(0, 0, cv.winfo_width(), max(need, have)))
+            if need > have + 1:
+                sb.grid(row=0, column=1, sticky="ns")
+                cv.configure(yscrollcommand=sb.set)
+            else:
+                sb.grid_remove()
+                cv.configure(yscrollcommand="")
+                cv.yview_moveto(0)
+        cv.bind("<Configure>", layout)
+        inner.bind("<Configure>", layout)
+
+        def wheel(e):                                  # 只在鼠标停在这一页上时滚动
+            if not sb.winfo_ismapped():
+                return
+            try:
+                w = cv.winfo_containing(e.x_root, e.y_root)
+            except (tk.TclError, KeyError):
+                return
+            if w is None or not str(w).startswith(str(cv)) or isinstance(w, (ttk.Combobox, ttk.Spinbox)):
+                return
+            cv.yview_scroll(-1 if (getattr(e, "delta", 0) > 0 or getattr(e, "num", 0) == 4) else 1, "units")
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            cv.bind_all(seq, wheel, add="+")
+        return inner
+
     def _settings_card(self, parent, title, row, column, columnspan=1):
         """设置页的一张卡片：白底细边框，标题在卡片里面；返回放内容的框。"""
         card = self._card(parent)
@@ -1493,7 +1534,29 @@ class App:
         self.lock_widgets += [c_hl, c_kl, c_api, sp_r]
 
         # ---- 保存位置
-        f = self._settings_card(page, "保存位置", 1, 0, 2)
+        # ---- 场列表（猪只转移、母猪档案、遗传性状、系谱共用）
+        f = self._settings_card(page, "场列表", 1, 0, 2)
+        self.farm_card = f
+        f.columnconfigure(0, weight=1)
+        top = ttk.Frame(f)
+        top.grid(row=0, column=0, sticky="ew")
+        self.fc_total = ttk.Label(top, font=self.F(10, "bold"))
+        self.fc_total.pack(side="left")
+        self.fc_chips = ttk.Frame(top)
+        self.fc_chips.pack(side="left")
+        self.fc_acct = ttk.Label(top, style="Hint.TLabel")
+        self.fc_acct.pack(side="left", padx=(14, 0))
+        b = ttk.Button(top, text="编辑场列表…", style="Accent.TButton", command=self._edit_farms)
+        b.pack(side="right")
+        self.lock_widgets.append(b)
+        self.fc_names = ttk.Label(f, justify="left")
+        self.fc_names.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        self.fc_names.bind("<Configure>", lambda e: self.fc_names.configure(wraplength=max(200, e.width - 4)))
+        ttk.Label(f, text="猪只转移、母猪档案、遗传性状、系谱共用这一份场列表；到各页签点「所在场」勾选要下载的场。"
+                          "母猪综合查询的公司列表仍在它自己页签里编辑。",
+                  style="Hint.TLabel").grid(row=2, column=0, sticky="w", pady=(8, 0))
+
+        f = self._settings_card(page, "保存位置", 2, 0, 2)
         f.columnconfigure(1, weight=1)
         ttk.Label(f, text="保存到", foreground=C["label"]).grid(row=0, column=0, sticky="w", padx=(0, 10), pady=4)
         e_dir = ttk.Combobox(f, textvariable=self.dir_var, height=15, postcommand=self._fill_dir_box)
@@ -1539,7 +1602,7 @@ class App:
         self.lock_widgets += [e_dir, b_dir, b_fav, c_dd]
 
         # ---- 定时下载
-        f = self._settings_card(page, "定时下载", 2, 0)
+        f = self._settings_card(page, "定时下载", 3, 0)
         self.sched_desc = tk.StringVar()
         ttk.Label(f, textvariable=self.sched_desc, wraplength=self.px(480), justify="left").pack(anchor="w")
         b_sch2 = ttk.Button(f, text="修改定时下载…", command=self._edit_schedule)
@@ -1547,7 +1610,7 @@ class App:
         self.lock_widgets.append(b_sch2)
 
         # ---- 软件
-        f = self._settings_card(page, "软件", 2, 1)
+        f = self._settings_card(page, "软件", 3, 1)
         from yz_version import __version__ as ver
         ttk.Label(f, text=f"版本 v{ver}　·　设置、账号和记录保存在本机数据文件夹（卸载重装不丢）",
                   wraplength=self.px(480), justify="left").pack(anchor="w")
@@ -1939,7 +2002,7 @@ class App:
         self.t_farm_cb = ttk.Combobox(row, textvariable=self.t_farm, height=25)
         self.t_farm_cb.grid(row=0, column=0, sticky="ew")
         self._make_picker(self.t_farm_cb, self.t_farm, LIST_TRANSFER)
-        b = ttk.Button(row, text="编辑场列表…", command=lambda: self._edit_list(LIST_TRANSFER))
+        b = ttk.Button(row, text="场列表设置 ›", style="Link.TButton", command=self._goto_farm_settings)
         b.grid(row=0, column=1, padx=(8, 0))
         self.t_info = ttk.Label(row, text="", style="Hint.TLabel", width=12)
         self.t_info.grid(row=0, column=2, padx=(8, 0))
@@ -1985,7 +2048,6 @@ class App:
         self.split_var = tk.BooleanVar(value=bool(self.settings.get("split_month", True)))
         ttk.Checkbutton(row, text="按月拆分（每个月一个任务、一个文件夹；数据多时更稳）",
                         variable=self.split_var).pack(side="left")
-        ttk.Label(row, text="  多个场用 ; 隔开", style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_transfer)
         b.pack(side="right")
         self.t_force = tk.BooleanVar(value=False)
@@ -2078,7 +2140,7 @@ class App:
             return
         farms = self._parse_farms(self.t_farm.get(), LIST_TRANSFER)
         if not farms:
-            messagebox.showwarning("提示", "请选择或输入所在场（场列表为空时请先点「编辑场列表…」）")
+            messagebox.showwarning("提示", "请点「所在场」勾选场（场列表在「设置 › 场列表」里编辑）")
             return
         ranges = month_ranges(y1, m1, y2, m2, bool(self.split_var.get()))
         total = len(farms) * len(ranges)
@@ -2144,7 +2206,7 @@ class App:
             box.grid(row=r, column=2, sticky="ew", pady=3)
             self.stage_boxes[name] = box
             self._make_picker(box, fv, name)
-            b = ttk.Button(f, text="编辑场列表…", command=lambda st=name: self._edit_list(st))
+            b = ttk.Button(f, text="场列表设置 ›", style="Link.TButton", command=self._goto_farm_settings)
             b.grid(row=r, column=3, sticky="w", padx=(8, 0))
             info = ttk.Label(f, text="", style="Hint.TLabel", width=12)
             info.grid(row=r, column=4, sticky="w", padx=(8, 0))
@@ -2174,7 +2236,7 @@ class App:
         for st in stages:
             farms = self._parse_farms(self.stage_farm_vars[st].get(), st)
             if not farms:
-                messagebox.showwarning("提示", f"「{st}」没有可用的场：请直接输入场名，或点这一行的「编辑场列表…」添加")
+                messagebox.showwarning("提示", f"「{st}」没有勾选场：请点这一行的「所在场」勾选（场列表在「设置 › 场列表」里编辑）")
                 return
             plan += [(fm, st) for fm in farms]
             self._remember_farms(st, farms)
@@ -2207,7 +2269,7 @@ class App:
         self.g_farm_cb = ttk.Combobox(row, textvariable=self.g_farm, height=25)
         self.g_farm_cb.grid(row=0, column=0, sticky="ew")
         self._make_picker(self.g_farm_cb, self.g_farm, LIST_GENETIC, any_label=G_ANY)
-        b = ttk.Button(row, text="编辑场列表…", command=lambda: self._edit_list(LIST_GENETIC))
+        b = ttk.Button(row, text="场列表设置 ›", style="Link.TButton", command=self._goto_farm_settings)
         b.grid(row=0, column=1, padx=(8, 0))
         self.g_info = ttk.Label(row, text="", style="Hint.TLabel", width=10)
         self.g_info.grid(row=0, column=2, padx=(8, 0))
@@ -2264,7 +2326,7 @@ class App:
 
         row = ttk.Frame(f)
         row.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(6, 0))
-        ttk.Label(row, text="三项都可留空（= 不限）；多个场用 ; 隔开；编码每行一个，超 400 个自动分批再合并；超 5 万条按结测日期拆分",
+        ttk.Label(row, text="三项都可留空（= 不限）；测定猪场点开勾选；编码每行一个，超 400 个自动分批再合并；超 5 万条按结测日期拆分",
                   style="Hint.TLabel").pack(side="left")
         b = ttk.Button(row, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_genetic)
         b.pack(side="right")
@@ -2360,7 +2422,7 @@ class App:
         trait = self.g_trait.get()
         farms = self._g_farms()
         if not farms:
-            messagebox.showwarning("提示", "测定猪场列表为空：请直接输入场名，或选「不限」")
+            messagebox.showwarning("提示", "场列表为空：请到「设置 › 场列表」添加场，或选「不限」")
             return
         codes, bad = self._g_codes()
         if self.g_mode.get() == "range":
@@ -2552,7 +2614,7 @@ class App:
         self.p_farm_cb = ttk.Combobox(row, textvariable=self.p_farm, height=25)
         self.p_farm_cb.grid(row=0, column=0, sticky="ew")
         self._make_picker(self.p_farm_cb, self.p_farm, LIST_PEDIGREE)
-        b = ttk.Button(row, text="编辑场列表…", command=lambda: self._edit_list(LIST_PEDIGREE))
+        b = ttk.Button(row, text="场列表设置 ›", style="Link.TButton", command=self._goto_farm_settings)
         b.grid(row=0, column=1, padx=(8, 0))
         self.p_info = ttk.Label(row, text="", style="Hint.TLabel", width=10)
         self.p_info.grid(row=0, column=2, padx=(8, 0))
@@ -2643,7 +2705,7 @@ class App:
             return
         farms = self._parse_farms(self.p_farm.get(), LIST_PEDIGREE)
         if not farms:
-            messagebox.showwarning("提示", "请选择或输入要查询的场（多个场用 ; 隔开），或先点「编辑场列表…」")
+            messagebox.showwarning("提示", "请点「场」勾选要查询的场；场列表在「设置 › 场列表」里编辑")
             return
         if bad and not messagebox.askyesno("确认", f"国标编码里有 {len(bad)} 处不像编码（如「{bad[0][:20]}」），"
                                                      f"将忽略这些内容，只用 {len(codes)} 个编码。继续吗？"):
@@ -2671,6 +2733,7 @@ class App:
         self.r_org_cb.configure(values=self._choices(LIST_REPORT))
         self.r_info.configure(text=f"共 {len(self.lists[LIST_REPORT])} 个")
         total = len(self.farms)
+        self._refresh_farm_card()
 
         def info(var, key, any_label=None):
             if not total:
@@ -2874,6 +2937,34 @@ class App:
         pop.bind("<Button-1>", outside, add="+")
         pop.bind("<Escape>", close)
         pop.bind("<Return>", lambda e: done())
+
+    def _goto_farm_settings(self):
+        self.main_nb.select(self.settings_frame)
+        try:
+            self.farm_card.focus_set()
+        except tk.TclError:
+            pass
+
+    def _refresh_farm_card(self):
+        """设置页「场列表」卡片：总数、各类型个数、指定了账号的场、按类型列出场名。"""
+        if not hasattr(self, "fc_total"):
+            return
+        groups = self._farm_groups()
+        self.fc_total.configure(text=f"共 {len(self.farms)} 个场" if self.farms else "场列表是空的")
+        for w in self.fc_chips.winfo_children():
+            w.destroy()
+        for t, ns in groups:
+            tk.Label(self.fc_chips, text=f"{t} {len(ns)}", bg=C["seg"], fg=C["label"], font=self.F(9),
+                     padx=8, pady=1).pack(side="left", padx=(10, 0))
+        with_acct = [f for f in self.farms if f.get("account")]
+        if with_acct:
+            names = list(dict.fromkeys(f["account"] for f in with_acct))
+            self.fc_acct.configure(text=f"{len(with_acct)} 个场指定了账号（{'、'.join(names)}）；其余用当前账号")
+        elif self.farms:
+            self.fc_acct.configure(text="都用当前账号")
+        else:
+            self.fc_acct.configure(text="点「编辑场列表…」添加场（可一次粘贴多个）")
+        self.fc_names.configure(text="\n".join(f"{t}：{'、'.join(ns)}" for t, ns in groups))
 
     def _edit_farms(self):
         """共用场列表的表格编辑：场名、类型（可自定义）、账号；可多选后一起改类型 / 账号。"""
