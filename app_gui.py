@@ -2739,7 +2739,7 @@ class App:
         全选时存「（场列表中全部场）」；any_label（如遗传性状的「不限」）表示不限定场。"""
         cb.configure(state="readonly", values=[])
         old = getattr(self, "_old_lists", {}).get(key)
-        if old is not None and var.get().strip() == ALL_FARMS and set(old) != {f["name"] for f in self.farms}:
+        if old and var.get().strip() == ALL_FARMS and set(old) != {f["name"] for f in self.farms}:
             var.set("、".join(old))
 
         def open_(_e=None):
@@ -3459,8 +3459,10 @@ class App:
         cb = ttk.Combobox(r, textvariable=v, state="readonly", width=16)
         cb.configure(postcommand=lambda: cb.configure(values=[ACCT_AUTO] + self._account_names()))
         cb.pack(side="left")
-        hint = ttk.Label(r, text="", style="Hint.TLabel")
-        hint.pack(side="left", padx=(10, 0))
+        # width=1：说明文字不撑宽这一列（太长时截断，不会盖到右边的国标编码框上），完整内容鼠标悬停看
+        hint = ttk.Label(r, text="", style="Hint.TLabel", width=1)
+        hint.pack(side="left", padx=(10, 0), fill="x", expand=True)
+        self._hover_tip(hint)
         self.acct_rows[kind] = (v, farms_fn, hint)
         v.trace_add("write", lambda *a: self._acct_hint(kind))
         self.lock_widgets.append(cb)
@@ -3480,7 +3482,7 @@ class App:
         def genetic_farms():
             fm = self.g_farm.get().strip()
             return [] if fm in ("", G_ANY) else [(LIST_GENETIC, x) for x in self._parse_farms(fm, LIST_GENETIC)]
-        self._acct_row(tabs[3], 2, "genetic", genetic_farms, span=3)
+        self._acct_row(tabs[3], 2, "genetic", genetic_farms)
         self._acct_row(tabs[4], 2, "ebv", lambda: [])
         self._acct_row(tabs[5], 3, "pedigree", one(LIST_PEDIGREE, self.p_farm))
         watch = [self.r_org, self.t_farm, self.g_farm, self.p_farm, self.user_var]
@@ -3489,6 +3491,28 @@ class App:
             var.trace_add("write", lambda *a: self.root.after_idle(self._acct_hint))
         self._acct_hint()
         self.nb.fit_height()
+
+    def _hover_tip(self, label):
+        """鼠标停在（可能被截断的）说明文字上时，浮出完整内容。"""
+        tip = {}
+
+        def show(_e):
+            text = str(label.cget("text"))
+            if not text or label.winfo_width() >= tkfont.Font(font=label.cget("font") or self.F(9)).measure(text):
+                return
+            w = tk.Toplevel(self.root)
+            w.overrideredirect(True)
+            w.configure(bg=C["border"])
+            ttk.Label(w, text=text, padding=(8, 4), wraplength=self.px(420)).pack(padx=1, pady=1)
+            w.geometry(f"+{label.winfo_rootx()}+{label.winfo_rooty() + label.winfo_height() + 4}")
+            tip["w"] = w
+
+        def hide(_e):
+            w = tip.pop("w", None)
+            if w is not None:
+                w.destroy()
+        label.bind("<Enter>", show)
+        label.bind("<Leave>", hide)
 
     def _acct_hint(self, kind=None):
         """「账号」一行右边的说明：按场自动选时每个场会用哪个账号。"""
@@ -3502,7 +3526,7 @@ class App:
             if v.get() and v.get() != ACCT_AUTO:
                 text = f"这里添加的任务都用「{v.get()}」"
             elif not farms:
-                text = f"用当前账号「{cur}」；场列表里用「【账号】」分组的场会自动用对应账号"
+                text = f"用当前账号「{cur}」；场列表里指定了账号的场用指定的账号"
             else:
                 used = {}
                 for key, fm in farms:
