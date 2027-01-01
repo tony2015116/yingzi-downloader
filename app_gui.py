@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-影子科技 · 养殖数据批量下载器（统一界面）
+FPF数据助手（原「影子科技 · 养殖数据批量下载器」，统一界面）
 ================================================================
 一个窗口完成六种下载：
   · 母猪综合查询：日期字段 + 日期范围（超限自动按日期拆分）
@@ -13,7 +13,7 @@
 一个功能做完回到首页直接进入下一个功能。
 
 命令行自动模式（批处理用，载入任务后自动开始）：
-    影子科技数据下载器.exe --report "配种日期,2026-10-01,2026-10-08"
+    FPF数据助手.exe --report "配种日期,2026-10-01,2026-10-08"
                           --transfer "信宜场,2026-06,2026-07"      （年月或日期）
                           --sow "龙马一场,1;龙马一场,2"             （1=后备/生产 2=仔猪/保育/待售）
                           --genetic "南沙母猪场16线,2026-08,2026-09"  （测定猪场,结测开始,结束；都可留空 = 不限）
@@ -23,7 +23,7 @@
                                                                     （系谱查询；不写状态 = 先在场、再离场）
                           [--headless]
     母猪综合查询可写第 4 项指定公司 / 场："配种日期,2026-10-01,2026-10-08,广西扬翔农牧有限责任公司"
-    影子科技数据下载器.exe --run-schedule      按「定时下载」里保存的计划运行一次，跑完自动退出
+    FPF数据助手.exe --run-schedule      按「定时下载」里保存的计划运行一次，跑完自动退出
                                                （Windows 计划任务就是这样启动本程序的）
 """
 
@@ -289,11 +289,11 @@ def _base_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
-# 设置、保存的账号、日志放在数据文件夹（安装版：%LOCALAPPDATA%\影子科技数据下载器），卸载重装不丢
+# 设置、保存的账号、日志放在数据文件夹（安装版：%LOCALAPPDATA%\FPF数据助手），卸载重装不丢
 MIGRATED = core.migrate_user_data()
 DATA_DIR = core.data_dir()
-SETTINGS_PATH = os.path.join(DATA_DIR, "影子科技下载器设置.json")
-LOG_PATH = os.path.join(DATA_DIR, "影子科技下载器.log")
+SETTINGS_PATH = core.renamed_file(DATA_DIR, core.SETTINGS_NAME, core.OLD_SETTINGS_NAME)   # 改名前的文件自动改名过来
+LOG_PATH = core.renamed_file(DATA_DIR, core.LOG_NAME, core.OLD_LOG_NAME)
 
 
 def _read_json(path):
@@ -544,7 +544,7 @@ class App:
         self._bind_zoom()
         self._show_window()
         if rotated:
-            self._append_log("日志文件超过 5 MB，旧日志已改名为「影子科技下载器.log.1」")
+            self._append_log(f"日志文件超过 5 MB，旧日志已改名为「{os.path.basename(LOG_PATH)}.1」")
         if MIGRATED:
             self._append_log(f"设置、保存的账号、记住的登录等已搬到数据文件夹 {DATA_DIR}，"
                              f"以后卸载重装也不会丢（{'、'.join(MIGRATED)}）")
@@ -4453,6 +4453,17 @@ class App:
             self.root.after(600, self._start)
 
 
+def refresh_schedule_task():
+    """改名后（程序文件换成 FPF数据助手.exe）重建 Windows 计划任务，删掉指向旧程序的旧任务。没设定时下载就什么也不做。"""
+    try:
+        sched = sp.normalize(load_settings().get("schedule"))
+        if sched.get("mode") == "windows" and sched.get("templates") and sp.windows_task_exists():
+            return 0 if sp.register_windows_task(sched)[0] else 1
+    except Exception:
+        return 1
+    return 0
+
+
 def main():
     args = sys.argv[1:]
     if "--selftest" in args:                       # 打包后自检 / 小更新安装前试启动
@@ -4463,6 +4474,8 @@ def main():
         i = args.index("--update") + 1
         import yz_update
         return yz_update.update_from_file(args[i]) if i < len(args) else 2
+    if "--refresh-schedule" in args:               # 安装程序装完后调用：让 Windows 计划任务指向新的程序文件
+        return refresh_schedule_task()
     import app_fpf
     if app_fpf.is_command_line(args):              # 数据处理的命令行：--cli / --judge（和独立版 FPF 相同）
         return app_fpf.run_command_line(args)

@@ -3,7 +3,7 @@
 小更新：只换程序代码，不重新下载整个程序
 ================================================================
 程序文件夹里有两部分：
-    影子科技数据下载器.exe + _internal\\   Python 和各种库（运行环境），很少变
+    FPF数据助手.exe + _internal\\   Python 和各种库（运行环境），很少变
     app\\<版本>\\                          程序代码本身，每次发版都变
 小更新包（yingzi-downloader-update.zip，几百 KB）就是一个 app\\<版本> 文件夹。安装时：
     逐个文件核对 SHA-256 → 放到旧版本旁边 → 用新版本启动一次自检 → 通过才改用新版本。
@@ -164,7 +164,7 @@ def _manifest(archive: zipfile.ZipFile) -> dict:
         numbers(manifest["version"])
         manifest["runtime"]
     except (KeyError, ValueError, TypeError):
-        raise UpdateError(f"这不是影子科技数据下载器的更新包（{ASSET}）。") from None
+        raise UpdateError(f"这不是 FPF数据助手的更新包（{ASSET}）。") from None
     return manifest
 
 
@@ -260,7 +260,7 @@ def _remove_old(root: Path, keep: set) -> None:
 
 
 def update_from_file(package: str) -> int:
-    """命令行：影子科技数据下载器.exe --update 文件.zip"""
+    """命令行：FPF数据助手.exe --update 文件.zip"""
     root = app_root()
     if root is None:
         note("不是打包的程序，不能用小更新包（源码运行请用 git pull）")

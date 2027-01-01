@@ -10,7 +10,7 @@
     1. pip install -c packaging/versions.txt -r requirements.txt   库的版本固定，运行环境才不变
     2. pyinstaller packaging/yingzi.spec                            Python 和库（运行环境）
     3. python packaging/make_app.py                                 程序代码放进 app\\<版本>\\，并打出小更新包
-    4. 影子科技数据下载器.exe --selftest                             自检
+    4. FPF数据助手.exe --selftest                             自检
 """
 
 import os

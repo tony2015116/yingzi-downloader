@@ -2,9 +2,9 @@
 """
 数据处理的命令行（来自独立版 FPF 数据处理工具的 main.py，参数和输出不变）。
 
-    影子科技数据下载器.exe --cli 文件或文件夹 ... -o 输出路径 [--task sow|transfer|archive] [选项]
-    影子科技数据下载器.exe --judge S332 托美 SYX32      (品种品系判定)
-    影子科技数据下载器.exe --fpf-help                    (查看全部选项)
+    FPF数据助手.exe --cli 文件或文件夹 ... -o 输出路径 [--task sow|transfer|archive] [选项]
+    FPF数据助手.exe --judge S332 托美 SYX32      (品种品系判定)
+    FPF数据助手.exe --fpf-help                    (查看全部选项)
 """
 from __future__ import annotations
 

@@ -79,7 +79,7 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [],
     exclude_binaries=True,
-    name=EXE_NAME,           # 与以前的单个 exe 同名：装到原来的文件夹，计划任务照样能用
+    name=EXE_NAME,           # FPF数据助手.exe；安装程序会删掉改名前的 影子科技数据下载器.exe 并更新计划任务
     console=False,
     upx=False,               # UPX 压缩过的 exe 更容易被误报
     version=write_version_file(Path(workpath) / "version_info.txt"),

@@ -26,7 +26,7 @@ APP_MODULES = ["app_gui", "yz_core", "yz_xlsx", "yz_update", "yz_selftest", "yz_
                "ui_icons", "task_report", "task_transfer", "task_sowfile", "task_genetic", "task_ebv",
                "task_pedigree", "app_fpf", "fpf_cli", "fpf"]   # fpf 是文件夹（数据处理）
 NAME = "yingzi-downloader"
-EXE_NAME = "影子科技数据下载器"
+EXE_NAME = "FPF数据助手"
 UPDATE_ZIP = "yingzi-downloader-update.zip"
 # 程序代码旁边的其他文件（窗口图标）：跟着小更新包走
 APP_FILES = ["icon.ico", "icon.png"]

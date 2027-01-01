@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-自检：影子科技数据下载器.exe --selftest --out 文件夹
+自检：FPF数据助手.exe --selftest --out 文件夹
 ================================================================
 检查打包好的程序能否正常工作，结果写到 <文件夹>\\selftest.txt，全部通过返回 0。
 GitHub Actions 打包后运行它；小更新安装前也用它试启动新版本（yz_update._starts）。
@@ -17,7 +17,7 @@ import traceback
 
 def run(out):
     from yz_version import __version__
-    lines = [f"影子科技数据下载器 {__version__}", f"Python {platform.python_version()} {platform.machine()}"]
+    lines = [f"FPF数据助手 {__version__}", f"Python {platform.python_version()} {platform.machine()}"]
     failed = []
 
     def step(name, fn, warn_only=False):

@@ -17,7 +17,8 @@ import sys
 import datetime
 import subprocess
 
-TASK_NAME = "影子科技数据下载器_定时下载"
+TASK_NAME = "FPF数据助手_定时下载"
+OLD_TASK_NAMES = ["影子科技数据下载器_定时下载"]     # 改名前的计划任务名：更新计划任务时删掉
 FREQS = {"daily": "每天", "weekly": "每周", "monthly": "每月"}
 WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 WIN_DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
@@ -284,12 +285,20 @@ def _run(args):
 
 
 def register_windows_task(sched, script=None):
-    return _run(schtasks_create_args(sched, launch_command(script)))
+    res = _run(schtasks_create_args(sched, launch_command(script)))
+    if res[0]:
+        for old in OLD_TASK_NAMES:               # 改名前建的计划任务：新的建好后删掉，免得到点跑两次
+            if _run(["schtasks", "/Query", "/TN", old])[0]:
+                _run(["schtasks", "/Delete", "/F", "/TN", old])
+    return res
 
 
 def delete_windows_task():
+    for old in OLD_TASK_NAMES:
+        _run(["schtasks", "/Delete", "/F", "/TN", old])
     return _run(["schtasks", "/Delete", "/F", "/TN", TASK_NAME])
 
 
 def windows_task_exists():
-    return os.name == "nt" and _run(["schtasks", "/Query", "/TN", TASK_NAME])[0]
+    """新名字或改名前的计划任务存在（有旧的也算：启动时会按新名字重建）。"""
+    return os.name == "nt" and any(_run(["schtasks", "/Query", "/TN", n])[0] for n in [TASK_NAME, *OLD_TASK_NAMES])

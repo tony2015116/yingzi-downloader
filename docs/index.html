@@ -59,7 +59,7 @@
         <li>程序没有数字签名，Windows 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。浏览器拦截下载时，选“保留”。</li>
         <li>以前用过单个 exe 或 zip 版的，安装时选原来的文件夹，设置、记住的登录、定时下载都会继续使用。</li>
       </ol>
-      <p>不想安装也可以下载 <code>yingzi-downloader-windows.zip</code>，解压到一个固定的文件夹，双击里面的 <code>影子科技数据下载器.exe</code>。</p>
+      <p>不想安装也可以下载 <code>yingzi-downloader-windows.zip</code>，解压到一个固定的文件夹，双击里面的 <code>FPF数据助手.exe</code>。</p>
       <h3>检查更新</h3>
       <ul>
         <li>在“设置”页的“软件”里点“检查更新”。有新版本时一般只下载几百 KB 的小更新包。</li>
@@ -67,7 +67,7 @@
         <li>连不上 GitHub 时，用浏览器在发布页下载 <code>yingzi-downloader-update.zip</code>，再点“检查更新”→“从文件更新”。</li>
         <li>偶尔一个新版本换了运行环境，小更新包装不上，程序会提示下载一次完整的安装程序。</li>
       </ul>
-      <div class="note">更新、卸载重装都不会丢设置：账号、记住的登录、任务列表、定时计划都在数据文件夹 <code>%LOCALAPPDATA%\影子科技数据下载器</code>，和程序分开放。见<a href="#settings">设置保存在哪里</a>。</div>
+      <div class="note">从“影子科技数据下载器”升级：程序、数据文件夹、设置文件、计划任务会自动换成新名字，设置、账号、记住的登录、定时下载都保留。更新、卸载重装都不会丢设置：账号、记住的登录、任务列表、定时计划都在数据文件夹 <code>%LOCALAPPDATA%\FPF数据助手</code>，和程序分开放。见<a href="#settings">设置保存在哪里</a>。</div>
     </div>
     <figure><img class="shot" src="img/settings.png" alt="设置页：账号、运行方式、保存位置、定时下载、软件五块" loading="lazy" width="1180" height="800"><figcaption>“设置”页：账号、运行方式、保存位置、定时下载、检查更新都在这里</figcaption></figure>
   </div>
@@ -295,31 +295,31 @@ moves &lt;- readRDS("D:/影子科技数据下载/猪只转移/猪只转移_转�
   <p class="intro">批处理或计划任务使用：载入任务后自动开始，加 <code>--headless</code> 为后台运行。</p>
   <div class="codebox">
     <button class="copy" type="button" data-copy="cli-code">复制</button>
-<pre id="cli-code">影子科技数据下载器.exe --report "配种日期,2026-10-01,2026-10-08"
-影子科技数据下载器.exe --transfer "信宜场,2026-06,2026-07"
-影子科技数据下载器.exe --sow "龙马一场,1;龙马一场,2"          <span class="c"># 1=后备/生产 2=仔猪/保育/待售</span>
-影子科技数据下载器.exe --genetic "某测定猪场,2026-08,2026-09" --genetic-codes 国标编码.txt
-影子科技数据下载器.exe --ebv-codes 国标编码.txt
-影子科技数据下载器.exe --ped-codes 国标编码.txt --ped-farms "龙马一场;龙马二场" --ped-status 在场
-影子科技数据下载器.exe --run-schedule                           <span class="c"># 按保存的定时计划运行一次</span>
+<pre id="cli-code">FPF数据助手.exe --report "配种日期,2026-10-01,2026-10-08"
+FPF数据助手.exe --transfer "信宜场,2026-06,2026-07"
+FPF数据助手.exe --sow "龙马一场,1;龙马一场,2"          <span class="c"># 1=后备/生产 2=仔猪/保育/待售</span>
+FPF数据助手.exe --genetic "某测定猪场,2026-08,2026-09" --genetic-codes 国标编码.txt
+FPF数据助手.exe --ebv-codes 国标编码.txt
+FPF数据助手.exe --ped-codes 国标编码.txt --ped-farms "龙马一场;龙马二场" --ped-status 在场
+FPF数据助手.exe --run-schedule                           <span class="c"># 按保存的定时计划运行一次</span>
 
 <span class="c"># 只整理数据（不下载）</span>
-影子科技数据下载器.exe --cli D:\数据\猪只转移 --task transfer -o D:\结果\猪只转移.rds
-影子科技数据下载器.exe --judge S332 托美 SYX32                 <span class="c"># 品种品系判定</span>
-影子科技数据下载器.exe --fpf-help                               <span class="c"># 数据处理的全部参数</span></pre>
+FPF数据助手.exe --cli D:\数据\猪只转移 --task transfer -o D:\结果\猪只转移.rds
+FPF数据助手.exe --judge S332 托美 SYX32                 <span class="c"># 品种品系判定</span>
+FPF数据助手.exe --fpf-help                               <span class="c"># 数据处理的全部参数</span></pre>
   </div>
   <p style="margin-top:14px">数据处理的 <code>--task</code> 可选 <code>sow</code>、<code>transfer</code>、<code>archive</code>、<code>genetic</code>、<code>ebv</code>、<code>pedigree</code>；猪只转移按转入 / 转出分开用 <code>--split-type</code>，不导出完整合并数据加 <code>--no-full</code>。</p>
 </div></section>
 
 <section id="settings"><div class="wrap">
   <h2>设置保存在哪里</h2>
-  <p class="intro">安装版放在 <b>数据文件夹</b> <code>%LOCALAPPDATA%\影子科技数据下载器</code>，和安装目录分开。点运行日志旁或设置页的“打开数据文件夹”可以直接打开。</p>
+  <p class="intro">安装版放在 <b>数据文件夹</b> <code>%LOCALAPPDATA%\FPF数据助手</code>，和安装目录分开。点运行日志旁或设置页的“打开数据文件夹”可以直接打开。</p>
   <table class="stack">
     <thead><tr><th>文件 / 文件夹</th><th>内容</th></tr></thead>
     <tbody>
-      <tr><td>影子科技下载器设置.json</td><td>界面上的设置、保存的账号（密码加密）、任务列表、定时计划</td></tr>
+      <tr><td>FPF数据助手设置.json</td><td>界面上的设置、保存的账号（密码加密）、任务列表、定时计划</td></tr>
       <tr><td>browser_profile</td><td>浏览器登录缓存（记住登录状态）</td></tr>
-      <tr><td>影子科技下载器.log</td><td>运行日志</td></tr>
+      <tr><td>FPF数据助手.log</td><td>运行日志</td></tr>
       <tr><td>debug</td><td>出错时的截图和页面源码，便于排查</td></tr>
       <tr><td>性能记录.csv</td><td>每个步骤的用时，用来找出慢在哪里</td></tr>
       <tr><td>接口记录.jsonl</td><td>页面网络请求的地址、用时和结构（只有字段名和类型），不含账号、密码和数据内容</td></tr>
@@ -343,7 +343,7 @@ moves &lt;- readRDS("D:/影子科技数据下载/猪只转移/猪只转移_转�
   <details><summary>弹窗说“表头有变化”？</summary>
     <p>平台导出的列变了。打开结果旁的 <code>…_文件核对.csv</code> 看是哪些文件、<code>…_列变化记录.csv</code> 看改了哪些列。确认是同一列改了名字，就在“数据处理 › 列名对照”里加一条，再整理一次。见<a href="#headers">表头变化</a>。</p></details>
   <details><summary>定时下载到点没有运行？</summary>
-    <p>选“程序开着时到点自动运行”时程序要开着；选“Windows 计划任务”时电脑要开机并已登录。看运行日志和数据文件夹里的 <code>影子科技下载器.log</code>；定时运行需要记住的登录，失效时请在窗口里登录一次。</p></details>
+    <p>选“程序开着时到点自动运行”时程序要开着；选“Windows 计划任务”时电脑要开机并已登录。看运行日志和数据文件夹里的 <code>FPF数据助手.log</code>；定时运行需要记住的登录，失效时请在窗口里登录一次。</p></details>
   <details><summary>卸载重装后账号还在吗？</summary>
     <p>在。账号、记住的登录、任务列表、定时计划都在数据文件夹里，和程序分开放。</p></details>
   <details><summary>能不能不显示浏览器窗口？</summary>
