@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+from . import _clock as clock
 import os
 import queue
 import sys
@@ -922,7 +923,7 @@ class BreedTab:
         r = self.editor_rules()
         if not self._check(r):
             return
-        r.saved_at = time.strftime("%Y-%m-%d %H:%M")
+        r.saved_at = clock.strftime("%Y-%m-%d %H:%M")
         try:
             r.save(RULES_PATH)
         except Exception as e:
@@ -957,7 +958,7 @@ class BreedTab:
         p = filedialog.asksaveasfilename(title="导出规则", defaultextension=".json",
                                          initialfile="品种品系规则.json", filetypes=[("规则文件", "*.json")])
         if p:
-            r.saved_at = time.strftime("%Y-%m-%d %H:%M")
+            r.saved_at = clock.strftime("%Y-%m-%d %H:%M")
             r.save(p)
             self.lbl.configure(text=f"已导出 {p}")
 

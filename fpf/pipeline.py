@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob
+from . import _clock as clock
 import os
 import re
 import time
@@ -429,7 +430,7 @@ def file_check_rows(info: dict, base_diff=None, base_when=None, failures=()) -> 
 
 def _mtime_text(path) -> str:
     try:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(path)))
+        return clock.strftime("%Y-%m-%d %H:%M", os.path.getmtime(path))
     except (OSError, TypeError, ValueError):
         return ""
 

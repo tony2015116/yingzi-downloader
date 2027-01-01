@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import datetime
+from . import _clock as clock
 import difflib
 import json
 import os
@@ -127,7 +128,7 @@ class AliasTable:
         self.__init__(self.user, self.builtin)
 
     def to_json(self) -> dict:
-        return {"user": self.user, "saved_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        return {"user": self.user, "saved_at": clock.now().strftime("%Y-%m-%d %H:%M:%S")}
 
 
 def load_aliases(path: str | None = None) -> AliasTable:
@@ -323,7 +324,7 @@ class SchemaBaseline:
 
     def update(self, key: str, header: list, ignore=()):
         self.data[key] = {"header": [c for c in header if c not in ignore and c is not None],
-                          "time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
+                          "time": clock.now().strftime("%Y-%m-%d %H:%M")}
         try:
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:

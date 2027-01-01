@@ -13,6 +13,7 @@
 """
 
 import os
+import yz_clock as clock
 import re
 import sys
 import csv
@@ -500,7 +501,7 @@ def _annotate_fast(path, farm, st, total):
         info = ("下载信息",
                 [("项目", "内容"), ("场", farm), ("阶段类型", st["name"]),
                  ("页面显示条数", total if total is not None else "未读取到"), ("文件数据行数", rows),
-                 ("下载时间", datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))],
+                 ("下载时间", clock.now().strftime("%Y-%m-%d %H:%M:%S"))],
                 {"A": 16, "B": 28})
     yz_xlsx.append_columns(path, ["场", "阶段类型"] if add_cols else [], [farm, st["name"]] if add_cols else [],
                            targets, widths=[16, 20] if add_cols else None, info_sheet=info)
@@ -560,7 +561,7 @@ def annotate_xlsx(path, farm, st, total):
             for row in (("项目", "内容"), ("场", farm), ("阶段类型", st["name"]),
                         ("页面显示条数", total if total is not None else "未读取到"),
                         ("文件数据行数", rows),
-                        ("下载时间", datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))):
+                        ("下载时间", clock.now().strftime("%Y-%m-%d %H:%M:%S"))):
                 info.append(row)
             info.column_dimensions["A"].width = 16
             info.column_dimensions["B"].width = 28
@@ -581,7 +582,7 @@ def write_record(farm, st, total, rows, path):
             w = csv.writer(f)
             if new:
                 w.writerow(["下载时间", "场", "阶段类型", "页面显示条数", "文件数据行数", "文件"])
-            w.writerow([datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), farm, st["name"],
+            w.writerow([clock.now().strftime("%Y-%m-%d %H:%M:%S"), farm, st["name"],
                         "" if total is None else total, "" if rows is None else rows,
                         core.rel_to(path, CONFIG["DOWNLOAD_DIR"]) if path else "（无数据，未导出）"])
     except OSError as e:
@@ -652,7 +653,7 @@ def download_task(driver, task):
         log(f"提示：页面显示 {total} 条，导出文件实际 {file_rows} 条，以文件为准")
     n = file_rows if file_rows is not None else total
     cnt = f"{n}条" if n is not None else "条数未知"
-    stem = sanitize(f"{CONFIG['FILE_PREFIX']}_{farm}_{st['short']}_{cnt}_{time.strftime('%Y%m%d_%H%M')}")
+    stem = sanitize(f"{CONFIG['FILE_PREFIX']}_{farm}_{st['short']}_{cnt}_{clock.strftime('%Y%m%d_%H%M')}")
     # 母猪档案是下载当天的快照，文件名里已有下载时间：直接放在母猪档案文件夹里，不再建「年 / 月」子文件夹
     final = move_unique(path, CONFIG["DOWNLOAD_DIR"], stem)
     _close_new_windows(driver, handles_before)

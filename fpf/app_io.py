@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from . import _clock as clock
 import time
 
 from .report import esc
@@ -35,7 +36,7 @@ def write_log_file(path: str | None, lines: list[str], tb: str | None = None):
     try:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
-            f.write(f"{APP_NAME} v{APP_VERSION}  {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+            f.write(f"{APP_NAME} v{APP_VERSION}  {clock.strftime('%Y-%m-%d %H:%M:%S')}\n")
             f.write("\n".join(lines).lstrip("\n") + "\n")
             if tb:
                 f.write("\n── 详细错误信息 ──\n" + tb)

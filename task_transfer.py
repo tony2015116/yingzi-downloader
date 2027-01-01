@@ -12,6 +12,7 @@
 """
 
 import os
+import yz_clock as clock
 import re
 import sys
 import csv
@@ -928,7 +929,7 @@ def _pick_day(driver, target, label, clamp_today=False):
         cell = _js(driver, JS_PICKER_CELL, PICKER_DD, tgt.isoformat())
         if cell:
             if cell.get("disabled"):
-                today = datetime.date.today()
+                today = clock.today()
                 if clamp_today and tgt > today:
                     log(f"  {label} {tgt} 晚于今天且不可选，改为今天 {today}")
                     tgt = today
@@ -1412,7 +1413,7 @@ def skip_info(group, today=None):
     month_end = (b.replace(day=28) + datetime.timedelta(days=4)).replace(day=1) - datetime.timedelta(days=1)
     if a.day != 1 or b != month_end:
         return None                      # 不是整月（本月至今等）：总是重新下载
-    today = today or datetime.date.today()
+    today = today or clock.today()
     if (today.year * 12 + today.month) - (b.year * 12 + b.month) <= CONFIG["REFRESH_RECENT_MONTHS"]:
         return None                      # 最近的月份（含当月）：照常检查，可能有补录
     folder = task_folder(group)
@@ -1433,7 +1434,7 @@ def _write_done_mark(folder, total, rows):
         import json
         with open(os.path.join(folder, DONE_MARK), "w", encoding="utf-8") as fh:
             json.dump({"total": total, "rows": rows,
-                       "time": datetime.datetime.now().isoformat(timespec="seconds")}, fh, ensure_ascii=False)
+                       "time": clock.now().isoformat(timespec="seconds")}, fh, ensure_ascii=False)
     except OSError:
         pass
 
@@ -1473,7 +1474,7 @@ class RecordIndex:
                 self.cols.append(k)
         row = dict(info)
         row.update({"导出状态": status, "导出文件": os.path.basename(file) if file else "",
-                    "导出时间": time.strftime("%Y-%m-%d %H:%M:%S")})
+                    "导出时间": clock.strftime("%Y-%m-%d %H:%M:%S")})
         # 旧版没有单据编号的行 key 都是 None，会互相覆盖
         key = info.get("单据编号") or info.get("序号") or f"#{n if n is not None else len(self.rows)}"
         self.rows[key] = row
@@ -1541,7 +1542,7 @@ class RecordIndex:
         try:
             wb.save(out)
         except PermissionError:
-            out = os.path.join(folder, time.strftime("汇总_%Y%m%d_%H%M%S.xlsx"))
+            out = os.path.join(folder, clock.strftime("汇总_%Y%m%d_%H%M%S.xlsx"))
             wb.save(out)
         log(f"已生成汇总表：{os.path.basename(out)}（{len(self.rows)} 张转移单，{len(detail_rows)} 行档案明细"
             + (f"，{skipped} 个文件无法读取" if skipped else "") + "）")
