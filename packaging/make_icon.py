@@ -49,56 +49,43 @@ def draw(size):
     g.add_color_stop_rgb(1, *hexc("#0B5F59"))
     cr.set_source(g)
     cr.fill()
-    # 猪头（小尺寸放大、居中，不画下载角标）
-    cx, cy, k = (128, 134, 1.18) if small else (122, 118, 1.0)
+    # 白色猪头剪影（耳朵 + 脸），青绿色的眼睛和鼻子
+    k = 1.2 if small else 1.05
     cr.save()
-    cr.translate(cx, cy)
+    cr.translate(128, 124)
     cr.scale(k, k)
-    ear = hexc("#F4A3B6")
+    cr.set_source_rgb(1, 1, 1)
     for sx in (-1, 1):                                   # 耳朵
         cr.move_to(sx * 70, -18)
         cr.curve_to(sx * 78, -60, sx * 72, -84, sx * 52, -88)
         cr.curve_to(sx * 36, -74, sx * 24, -60, sx * 18, -50)
         cr.close_path()
-        cr.set_source_rgb(*ear)
         cr.fill()
     ellipse(cr, 0, 0, 80, 70)                            # 脸
-    cr.set_source_rgb(*hexc("#FFD9E1"))
     cr.fill()
-    cr.set_source_rgb(*hexc("#2B2B2B"))                  # 眼睛
-    for sx in (-1, 1):
-        ellipse(cr, sx * 32, -20, 8.5, 9.5)
-        cr.fill()
-    ellipse(cr, 0, 18, 36, 25)                           # 鼻子
-    cr.set_source_rgb(*hexc("#F07F9C"))
-    cr.fill()
-    cr.set_source_rgb(*hexc("#9C3553"))
-    for sx in (-1, 1):
-        ellipse(cr, sx * 13, 18, 6.5, 9.5)
-        cr.fill()
     cr.restore()
-    if not small:                                        # 右下角：循环箭头角标（下载 → 处理）
-        bx, by, r = 190, 190, 46
-        cr.arc(bx, by, r + 7, 0, 2 * math.pi)
-        cr.set_source_rgb(*hexc("#0B5F59"))
+    teal = hexc("#0F8A78")
+    cr.set_source_rgb(*teal)
+    ellipse(cr, 128, 142, 34, 23)                        # 鼻子（描边）
+    cr.set_line_width(7)
+    cr.stroke()
+    for sx in (-1, 1):
+        ellipse(cr, 128 + sx * 12, 142, 5, 8)            # 鼻孔
         cr.fill()
-        cr.arc(bx, by, r, 0, 2 * math.pi)
+        ellipse(cr, 128 + sx * 34, 104, 7, 8)            # 眼睛
+        cr.fill()
+    if not small:                                        # 下方一条上升的折线：数据
         cr.set_source_rgb(1, 1, 1)
-        cr.fill()
-        cr.set_source_rgb(*hexc("#0F766E"))
         cr.set_line_width(10)
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
-        for a0 in (0.25, 0.25 + math.pi):                # 两段弧，各带一个箭头
-            cr.arc(bx, by, 25, a0, a0 + 2.3)
-            cr.stroke()
-            a = a0 + 2.3
-            tx, ty = bx + 25 * math.cos(a), by + 25 * math.sin(a)
-            d = a + math.pi / 2
-            cr.move_to(tx + 13 * math.cos(d), ty + 13 * math.sin(d))
-            cr.line_to(tx + 10 * math.cos(d - 2.2), ty + 10 * math.sin(d - 2.2))
-            cr.line_to(tx + 10 * math.cos(d + 2.2), ty + 10 * math.sin(d + 2.2))
-            cr.close_path()
-            cr.fill()
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        pts = [(70, 222), (108, 206), (140, 214), (188, 190)]
+        cr.move_to(*pts[0])
+        for pt in pts[1:]:
+            cr.line_to(*pt)
+        cr.stroke()
+        cr.arc(188, 190, 9, 0, 2 * math.pi)
+        cr.fill()
     buf = io.BytesIO()
     surf.write_to_png(buf)
     return Image.open(io.BytesIO(buf.getvalue())).convert("RGBA")

@@ -8,11 +8,11 @@ import time
 
 from .report import esc
 
-try:                                    # 合并进影子科技数据下载器后，版本跟着下载器走
+try:                                    # 合并进 FPF数据助手（原影子科技数据下载器）后，版本跟着下载器走
     from yz_version import __version__ as APP_VERSION
 except ImportError:
     APP_VERSION = "1.1.0"
-APP_NAME = "影子科技数据下载器 · 数据处理"
+APP_NAME = "FPF数据助手 · 数据处理"
 
 
 def parse_sheet(text):

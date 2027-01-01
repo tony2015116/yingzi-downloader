@@ -22,7 +22,7 @@ from fpf.app_io import (APP_NAME, APP_VERSION, log_path_for, parse_sheet, report
 # 命令行
 # ==============================================================================
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="影子科技数据下载器", description=f"{APP_NAME} v{APP_VERSION}")
+    p = argparse.ArgumentParser(prog="FPF数据助手", description=f"{APP_NAME} v{APP_VERSION}")
     p.add_argument("--cli", nargs="+", metavar="PATH", help="xlsx 文件或文件夹(可多个)")
     p.add_argument("--task", default="sow", choices=["sow", "transfer", "archive", "genetic", "ebv", "pedigree"],
                    help="sow=母猪综合查询(默认), transfer=猪只转移, archive=母猪档案; "

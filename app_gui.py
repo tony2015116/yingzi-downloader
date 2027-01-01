@@ -59,7 +59,7 @@ try:
 except Exception:
     raise SystemExit("当前环境缺少 tkinter，无法启动图形界面。")
 
-APP_TITLE = "影子科技 · 养殖数据批量下载器"
+APP_TITLE = "FPF数据助手"
 KINDS = {"report": (rp.TITLE, rp), "transfer": (tr.TITLE, tr), "sow": (sw.TITLE, sw), "genetic": (gn.TITLE, gn),
          "ebv": (ev.TITLE, ev), "pedigree": (pd.TITLE, pd)}
 KIND_ORDER = ["report", "transfer", "sow", "genetic", "ebv", "pedigree"]
@@ -1152,7 +1152,7 @@ class App:
             pass
         box = ttk.Frame(head, style="Head.TFrame")
         box.pack(side="left")
-        ttk.Label(box, text="影子科技数据下载器", style="HeadTitle.TLabel").pack(anchor="w")
+        ttk.Label(box, text=APP_TITLE, style="HeadTitle.TLabel").pack(anchor="w")
         self.head_sub = tk.StringVar()
         ttk.Label(box, textvariable=self.head_sub, style="HeadSub.TLabel").pack(anchor="w")
 
