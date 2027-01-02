@@ -81,6 +81,7 @@ FOLDER_MODES = {
     "flat": ("直接保存到所选文件夹", "不建子文件夹，适合临时下载几个文件"),
 }
 FOLDER_LABELS = {v[0]: k for k, v in FOLDER_MODES.items()}
+FOLDER_SHORT = {"full": "年 / 月", "kind": "按功能", "flat": "直接保存"}   # 常用目录按钮上的小字
 
 
 def default_root():
@@ -1512,6 +1513,8 @@ class App:
         if mode not in FOLDER_MODES:                       # 旧版设置只有「按年 / 月分文件夹」开关
             mode = "full" if self.settings.get("date_folders", True) else "kind"
         self.folder_mode_var = tk.StringVar(value=FOLDER_MODES[mode][0])
+        # 每个目录各自记住保存方式：{目录（规范化）: 方式}；切换目录时跟着换
+        self.dir_modes = {k: v for k, v in (self.settings.get("dir_modes") or {}).items() if v in FOLDER_MODES}
 
         # ---- 账号
         f = self._settings_card(page, "账号", 0, 0)
@@ -1634,11 +1637,12 @@ class App:
         c_dd = ttk.Combobox(r, textvariable=self.folder_mode_var, state="readonly", width=22,
                             values=[v[0] for v in FOLDER_MODES.values()])
         c_dd.pack(side="left")
-        c_dd.bind("<<ComboboxSelected>>", lambda e: (c_dd.selection_clear(), self._save_settings()))
+        c_dd.bind("<<ComboboxSelected>>", lambda e: (c_dd.selection_clear(), self._remember_dir_mode()))
         self.folder_hint = ttk.Label(r, text="", style="Hint.TLabel")
         self.folder_hint.pack(side="left", padx=(10, 0))
         self.folder_mode_var.trace_add("write", lambda *a: self.folder_hint.configure(
             text=FOLDER_MODES[self._folder_mode()][1]))
+        ttk.Label(r, text="（每个目录各自记住）", style="Hint.TLabel").pack(side="left", padx=(10, 0))
         self.folder_hint.configure(text=FOLDER_MODES[self._folder_mode()][1])
         self.lock_widgets += [e_dir, b_dir, b_fav, c_dd]
 
@@ -3988,6 +3992,7 @@ class App:
             "auto_clear_done": bool(self.auto_clear_var.get()) if hasattr(self, "auto_clear_var") else True,
             "api_mode": bool(self.api_var.get()),
             "folder_mode": self._folder_mode(),
+            "dir_modes": getattr(self, "dir_modes", {}),
             "date_folders": self._folder_mode() == "full",
             "sash_ratio": self._sash_ratio(),
             "zoom": self.zoom,
@@ -4117,8 +4122,35 @@ class App:
         self._save_dir_now()
         return True
 
+    @staticmethod
+    def _dir_key(d):
+        return os.path.normcase(os.path.normpath(os.path.abspath(d.strip()))) if d and d.strip() else ""
+
+    def _remember_dir_mode(self):
+        """改了保存方式：记到当前目录上（以后切回这个目录就用它）。"""
+        k = self._dir_key(self.dir_var.get())
+        if k:
+            self.dir_modes[k] = self._folder_mode()
+        self._build_fav_chips()
+        self._save_settings()
+
+    def _follow_dir_mode(self):
+        """切换了目录：这个目录记过保存方式就换成它；没记过的目录沿用当前方式，并记下来。"""
+        k = self._dir_key(self.dir_var.get())
+        if not k:
+            return
+        m = self.dir_modes.get(k)
+        if m and m != self._folder_mode():
+            self.folder_mode_var.set(FOLDER_MODES[m][0])
+            self.status_var.set(f"保存方式已切换为这个目录记住的「{FOLDER_MODES[m][0]}」")
+        elif not m:
+            self.dir_modes[k] = self._folder_mode()
+        if hasattr(self, "fav_row"):
+            self._build_fav_chips()
+
     def _save_dir_now(self, *_):
         """保存目录一改就记住（下次打开程序就是它），不用等到点「开始下载」。"""
+        self._follow_dir_mode()
         d = self.dir_var.get().strip()
         if d and d != self.settings.get("download_dir"):
             self._save_settings()
@@ -4196,7 +4228,9 @@ class App:
                           style="Hint.TLabel")
             self.fav_chips.append(w)
         for d in self.fav_dirs:
-            b = ttk.Button(self.fav_row, text=self._fav_label(d), style="Chip.TButton",
+            m = self.dir_modes.get(self._dir_key(d))
+            b = ttk.Button(self.fav_row, text=self._fav_label(d) + (f" · {FOLDER_SHORT[m]}" if m else ""),
+                           style="Chip.TButton",
                            command=lambda d=d: self._use_dir(d))
             b.bind("<Enter>", lambda e, d=d: self.status_var.set(f"常用目录：{d}"))
             if self.running:
