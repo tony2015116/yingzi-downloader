@@ -92,3 +92,24 @@ def test_schedule_gilt():
                    datetime.date(2026, 10, 1), datetime.date(2026, 12, 31), out)
     assert [o[1]["start"] for o in out] == ["2026-10-01", "2026-11-01", "2026-12-01"]
     assert "后备转母猪" in sp.template_desc({"kind": "gilt", "sow": ["a"], "growth": True, "ebv": True})
+
+
+def test_step_events_on_failure(tmp_path, monkeypatch):
+    import pytest
+    import task_genetic as gn
+    import yz_core as core
+    folder = os.path.dirname(_summary(str(tmp_path / "a"),
+                                      [["ZYIN1", "调拨", "转入", "2026-10-03", "古平后备场", "金沙一场", "DDLY26001", "大白", "母"]]))
+    monkeypatch.setattr(tr, "skip_info", lambda g: (folder, 5))
+    monkeypatch.setattr(gn, "download_task", lambda d, t: (_ for _ in ()).throw(RuntimeError("平台没响应")))
+    monkeypatch.setattr(gn.ADAPTER, "enter", lambda d: None)
+    monkeypatch.setattr(core, "check_stop", lambda: None)
+    ev_ = []
+    monkeypatch.setattr(cg, "STEP_HOOK", lambda k, s, i: ev_.append((k, s, i.get("count"))))
+    t = cg.make_task("2026-10-01", "2026-10-31", ["金沙一场"], ["古平后备场"])
+    assert [k for k, _ in cg.steps(t)] == ["tr:金沙一场", "sel", "growth", "ebv", "merge"]
+    with pytest.raises(RuntimeError):
+        cg.download_task(None, t)
+    assert ev_[0] == ("", "reset", None)
+    assert ("tr:金沙一场", "ok", "5 张单") in ev_ and ("sel", "ok", "1 头") in ev_
+    assert ev_[-1][:2] == ("growth", "fail")

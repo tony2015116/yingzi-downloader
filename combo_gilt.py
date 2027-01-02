@@ -29,6 +29,7 @@ CONFIG = ChainMap({"DOWNLOAD_DIR": os.path.join(os.path.expanduser("~"), TITLE)}
 DEFAULT_SRC_TYPE = "后备场"
 GROWTH_PREFIX, EBV_PREFIX = "生长_", "育种值_"
 DATE_HINTS = ("结测日期", "测定日期", "结测时间", "测定时间")
+STEP_HOOK = None        # 界面设置：STEP_HOOK(步骤键, 状态, {"count":…, "note":…, "path":…})；状态 start / ok / fail / skip / reset
 
 
 # =====================================================================
@@ -51,6 +52,26 @@ def task_name(task):
 
 
 EXTS = {"rds": ".rds", "csv": ".csv"}      # 同 fpf.pipeline.EXPORT_FORMATS（这里不导入 pandas，界面启动快）
+
+
+def steps(task):
+    """一个任务拆成的步骤：[(键, 显示名), ...]。界面按这个画子行，下载时按键报告进度。"""
+    out = [(f"tr:{f}", f"① 转入单 · {f}") for f in task["sow_farms"]]
+    out.append(("sel", f"② 筛选来自{task.get('src_type') or '来源场'}的个体"))
+    if task.get("growth"):
+        out.append(("growth", f"③ 生长性能（{task.get('trait') or gn.DEFAULT_TRAIT}）"))
+    if task.get("ebv"):
+        out.append(("ebv", "④ 育种值"))
+    out.append(("merge", "⑤ 合并导出"))
+    return out
+
+
+def _step(key, state, **info):
+    if STEP_HOOK:
+        try:
+            STEP_HOOK(key, state, info)
+        except Exception:
+            pass
 
 
 def out_path(task, base=None):
@@ -187,16 +208,39 @@ def download_task(driver, task):
     name = task_name(task)
     log(f"---- 开始组合任务：{TITLE} {name} ----")
     tr.CONFIG["MANUAL_PARAMS"] = False
+    _step("", "reset")
+    cur = {"key": None}
 
+    def begin(key):
+        cur["key"] = key
+        _step(key, "start")
+
+    def done(key, **info):
+        cur["key"] = None
+        _step(key, "ok", **info)
+
+    try:
+        return _run(driver, task, begin, done, pd, export_data)
+    except BaseException as e:
+        if cur["key"]:
+            _step(cur["key"], "stopped" if isinstance(e, core.StopRequested) else "fail",
+                  note=f"{type(e).__name__}: {str(e)[:100]}")
+        raise
+
+
+def _run(driver, task, begin, done, pd, export_data):
     # ① 转移单：各母猪场只看转入
     details, on_tr = [], True              # 任务开始时已在猪只转移页面（见 _goto）
     for farm in task["sow_farms"]:
         core.check_stop()
+        key = f"tr:{farm}"
+        begin(key)
         g = tr.make_group(farm, task["start"], task["end"], "", tr.QUERY_FARM)
         info = tr.skip_info(g)
         if info:
-            folder = info[0]
+            folder, n = info
             log(f"① {farm}：这个月以前已完整下载，直接使用")
+            note, count = "以前已完整下载，直接使用", (f"{n} 张单" if n is not None else "")
         else:
             if not on_tr:
                 _enter(driver, tr.ADAPTER)
@@ -206,45 +250,64 @@ def download_task(driver, task):
             folder = res.get("path") if res else None
             if not folder:
                 log(f"① {farm}：这个月没有转入单")
+                done(key, count="0 张单", note="这个月没有转入单")
                 continue
+            count = f"{res.get('total', '')} 张单" if res.get("total") is not None else ""
+            note = core.rel_to(folder, os.path.dirname(tr.CONFIG["DOWNLOAD_DIR"]))
         df = read_transfer_detail(folder)
         if df is not None:
             details.append(df)
+        done(key, count=count, note=note, path=folder)
 
+    begin("sel")
     if not details:
         log("没有转入明细，本月无数据")
+        done("sel", count="0 头", note="没有转入明细")
         return None
     detail = pd.concat(details, ignore_index=True, sort=False)
     # ② 只留从来源场（后备场）转来的个体
     detail = select_source(detail, task["src_farms"])
+    src_name = task.get("src_type") or "来源场"
     if not len(detail):
-        log(f"② 本月没有从{task.get('src_type') or '来源场'}转入的个体")
+        log(f"② 本月没有从{src_name}转入的个体")
+        done("sel", count="0 头", note=f"没有从{src_name}转入的个体")
         return None
     codes = codes_of(detail)
-    log(f"② 从{task.get('src_type') or '来源场'}转入 {len(detail)} 头（国标编码 {len(codes)} 个）")
+    log(f"② 从{src_name}转入 {len(detail)} 头（国标编码 {len(codes)} 个）")
+    done("sel", count=f"{len(detail)} 头", note=f"国标编码 {len(codes)} 个")
 
     # ③ 生长性能、育种值
     growth = ebv_df = None
     if task.get("growth") and codes:
         core.check_stop()
+        begin("growth")
         _enter(driver, gn.ADAPTER)
-        on_tr = False
         r = gn.download_task(driver, gn.make_task("", "", "", codes, task.get("trait") or gn.DEFAULT_TRAIT))
         growth = read_sheet(r["path"]) if r and r.get("path") else pd.DataFrame()
         log(f"③ 生长性能：{len(growth)} 条")
+        done("growth", count=f"{len(growth)} 条",
+             note=os.path.basename(r["path"]) if r and r.get("path") else "没有查到数据",
+             path=r.get("path") if r else None)
     if task.get("ebv") and codes:
         core.check_stop()
+        begin("ebv")
         _enter(driver, ev.ADAPTER)
-        on_tr = False
         r = ev.download_task(driver, ev.make_task(codes))
         ebv_df = read_sheet(r["path"]) if r and r.get("path") else pd.DataFrame()
         log(f"③ 育种值：{len(ebv_df)} 条")
+        done("ebv", count=f"{len(ebv_df)} 条",
+             note=os.path.basename(r["path"]) if r and r.get("path") else "没有查到数据",
+             path=r.get("path") if r else None)
 
     # ④ 合并、⑤ 导出
+    begin("merge")
     table, stats = build_table(detail, growth, ebv_df)
     out = export_data(table, out_path(task), task.get("fmt", "rds"))
     note = "、".join(f"{k} {v} 头" for k, v in stats.items())
+    miss = "；".join(f"{len(table) - v} 头没查到{k}" for k, v in stats.items() if v < len(table))
     log(f"④ 已导出：{out}（{len(table)} 头" + (f"；查到 {note}" if note else "") + "）")
+    done("merge", count=f"{len(table)} 头", note=(f"查到 {note}" if note else "") + (f"；{miss}" if miss else ""),
+         path=out)
     return {"path": out, "total": len(table), "rows": len(table), "stats": stats}
 
 

@@ -38,7 +38,6 @@ import queue
 import tempfile
 import threading
 import datetime
-import glob
 import traceback
 import subprocess
 
@@ -1356,7 +1355,6 @@ class App:
         self._tab_ebv(self.nb)
         self._tab_pedigree(self.nb)
         self._add_acct_rows()
-        self._build_combo_page(self.combo_frame)
         try:
             self.nb.select(int(self.settings.get("tab", 0)))
         except Exception:
@@ -1374,6 +1372,7 @@ class App:
         self._build_task_list(self.paned)
         self._build_log(c2)
         self._build_bottom_bar(outer)
+        self._build_combo_page(self.combo_frame)          # 用到运行日志的样式、开始 / 停止按钮，放在最后建
 
     def _open_docs(self, anchor=""):
         """用默认浏览器打开使用说明网站（只有点了才联网）。"""
@@ -2190,35 +2189,68 @@ class App:
     COMBOS = [("gilt", "后备转母猪", "转移 + 生长性能 + 育种值")]
 
     def _build_combo_page(self, page):
-        """「组合任务」页：左边列出组合任务（以后继续往 COMBOS 里加），右边是选中那一项的设置。"""
+        """「组合任务」页：左边组合任务列表（可收起，以后继续往 COMBOS 里加）；右边上面是设置，下面是本页的
+        任务与步骤、运行日志、进度和开始 / 停止。组合任务在本页运行，不进「数据下载」页的任务列表。"""
         page.columnconfigure(1, weight=1)
         page.rowconfigure(0, weight=1)
-        left = self._card(page)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
-        ttk.Label(left, text="组合任务", style="Section.TLabel").pack(anchor="w", padx=16, pady=(12, 6))
+        self.combo_tasks = []
+        self.combo_running = False
+        self.cg_side = self._card(page)
+        self.cg_side.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        self._combo_side(bool(self.settings.get("combo_side_open", True)))
+        right = ttk.Frame(page, style="Window.TFrame")
+        right.grid(row=0, column=1, sticky="nsew")
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(1, weight=1)
+        c1 = self._card(right)
+        c1.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        self._combo_gilt(c1)
+        c2 = self._card(right)
+        c2.grid(row=1, column=0, sticky="nsew")
+        self._combo_run_card(c2)
+
+    def _combo_side(self, opened):
+        """侧边栏：展开时列出组合任务；收起时只留一条窄边（» 和当前组合任务名）。"""
+        self.cg_side_open = opened
+        for w in self.cg_side.winfo_children():
+            w.destroy()
+        toggle = lambda: (self._combo_side(not self.cg_side_open), self._save_settings())    # noqa: E731
+        if not opened:
+            ttk.Button(self.cg_side, text="»", style="Zoom.TButton", width=3, command=toggle).pack(
+                padx=6, pady=(10, 8))
+            tk.Label(self.cg_side, text="\n".join(self.COMBOS[0][1]), bg=C["seg"], fg=C["accent"],
+                     font=self.F(9, "bold"), padx=6, pady=6).pack(padx=6)
+            return
+        top = ttk.Frame(self.cg_side)
+        top.pack(fill="x", padx=(16, 8), pady=(10, 6))
+        ttk.Label(top, text="组合任务", style="Section.TLabel").pack(side="left")
+        ttk.Button(top, text="«", style="Zoom.TButton", width=3, command=toggle).pack(side="right")
         for key, title, sub in self.COMBOS:
-            fr = tk.Frame(left, bg=C["seg"], padx=14, pady=8)
+            fr = tk.Frame(self.cg_side, bg=C["seg"], padx=14, pady=8)
             fr.pack(fill="x", padx=10, pady=2)
             tk.Label(fr, text=title, bg=C["seg"], fg=C["accent"], font=self.F(10, "bold"), anchor="w").pack(fill="x")
             tk.Label(fr, text=sub, bg=C["seg"], fg=C["muted"], font=self.F(9), anchor="w").pack(fill="x")
-        fr = tk.Frame(left, bg=C["card"], padx=14, pady=8)
+        fr = tk.Frame(self.cg_side, bg=C["card"], padx=14, pady=8)
         fr.pack(fill="x", padx=10, pady=2)
         tk.Label(fr, text="＋ 更多组合任务", bg=C["card"], fg=C["muted"], font=self.F(10), anchor="w").pack(fill="x")
         tk.Label(fr, text="以后陆续添加", bg=C["card"], fg=C["muted"], font=self.F(9), anchor="w").pack(fill="x")
-        ttk.Label(left, text="", width=26).pack()
-        right = self._card(page)
-        right.grid(row=0, column=1, sticky="nsew")
-        self._combo_gilt(right)
+        ttk.Label(self.cg_side, text="", width=24).pack()
 
     def _combo_gilt(self, card):
         last = self.settings.get("gilt_last") or {}
         today = clock.today()
-        ttk.Label(card, text="后备转母猪：转移 + 生长性能 + 育种值", style="Section.TLabel").pack(
-            anchor="w", padx=16, pady=(12, 2))
-        ttk.Label(card, text="每月从后备场转到母猪场的个体，查询生长性能和育种值，按国标编码合并成一张表导出",
-                  style="Hint.TLabel").pack(anchor="w", padx=16, pady=(0, 6))
-        f = ttk.Frame(card, padding=(16, 4, 16, 14))
+        hd = ttk.Frame(card)
+        hd.pack(fill="x", padx=16, pady=(12, 2))
+        ttk.Label(hd, text="后备转母猪：转移 + 生长性能 + 育种值", style="Section.TLabel").pack(side="left")
+        self.cg_fold_btn = ttk.Button(hd, text="收起设置 ▴", style="Link.TButton", command=self._combo_fold)
+        self.cg_fold_btn.pack(side="right")
+        self.cg_desc = ttk.Label(card, text="每月从后备场转到母猪场的个体，查询生长性能和育种值，按国标编码合并成一张表导出",
+                                 style="Hint.TLabel")
+        self.cg_desc.pack(anchor="w", padx=16, pady=(0, 6))
+        f = ttk.Frame(card, padding=(16, 4, 16, 12))
         f.pack(fill="both", expand=True)
+        self.cg_form = f
+        self.cg_summary = ttk.Label(card, text="", style="Hint.TLabel")
         f.columnconfigure(1, weight=1)
         lp = {"sticky": "w", "padx": (0, 10), "pady": 3}
 
@@ -2302,27 +2334,13 @@ class App:
         self.cg_out = ttk.Label(f, text="")
         self.cg_out.grid(row=5, column=1, sticky="w", pady=3)
 
-        ttk.Separator(f).grid(row=6, column=0, columnspan=2, sticky="ew", pady=(8, 6))
-        ttk.Label(f, text="步骤", foreground=C["label"]).grid(row=7, column=0, sticky="nw", padx=(0, 10))
-        steps = ttk.Frame(f)
-        steps.grid(row=7, column=1, sticky="w")
-        for i, txt in enumerate(["下载母猪场转入单（猪只转移 · 只看转入；以前完整下载过的月份直接用）",
-                                 "筛出转出场属于来源类型的个体，取国标编码",
-                                 "按国标编码查生长性能、育种值（超过 400 个自动分批）",
-                                 "以转移明细为主表按国标编码合并，每月导出一个文件"]):
-            ttk.Label(steps, text=f"{'①②③④'[i]}  {txt}").pack(anchor="w", pady=1)
         bot = ttk.Frame(f)
-        bot.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(12, 0))
-        ttk.Label(bot, text="添加后在「数据下载」页的任务列表里运行；加入定时下载：添加后在「设置 › 定时下载」里用当前任务列表生成模板",
+        bot.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        ttk.Label(bot, text="每个月一个任务，分步骤显示在下面，在本页运行；定时下载：在「设置 › 定时下载」里用当前任务列表生成模板",
                   style="Hint.TLabel").pack(side="left")
-        b = ttk.Button(bot, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_gilt)
+        b = ttk.Button(bot, text="＋ 添加任务", style="Accent.TButton", command=self._add_gilt)
         b.pack(side="right")
         self.lock_widgets.append(b)
-
-        ttk.Separator(f).grid(row=9, column=0, columnspan=2, sticky="ew", pady=(12, 6))
-        ttk.Label(f, text="最近结果", foreground=C["label"]).grid(row=10, column=0, sticky="nw", padx=(0, 10))
-        self.cg_recent = ttk.Frame(f)
-        self.cg_recent.grid(row=10, column=1, sticky="w")
         for v in (self.cg_y1, self.cg_m1, self.cg_y2, self.cg_m2, self.cg_growth, self.cg_ebv, self.cg_src,
                   self.cg_farm):
             v.trace_add("write", lambda *a: self._gilt_refresh())
@@ -2365,29 +2383,412 @@ class App:
             self.cg_out.configure(text=a if a == b else f"{a} … {b}（存到下载文件夹的「{cg.TITLE}」里）")
         else:
             self.cg_out.configure(text="请正确填写起止年月")
-        self._gilt_recent()
+        if hasattr(self, "cg_summary") and self.cg_summary.winfo_manager():
+            self.cg_summary.configure(text=self._gilt_summary())
 
-    def _gilt_recent(self):
-        if not hasattr(self, "cg_recent"):
+    def _combo_fold(self):
+        """收起 / 展开设置：运行时收起，让任务列表和日志更大。"""
+        if self.cg_form.winfo_manager():
+            self.cg_form.pack_forget()
+            self.cg_desc.pack_forget()
+            self.cg_summary.configure(text=self._gilt_summary())
+            self.cg_summary.pack(anchor="w", padx=16, pady=(0, 12))
+            self.cg_fold_btn.configure(text="展开设置 ▾")
+        else:
+            self.cg_summary.pack_forget()
+            self.cg_desc.pack(anchor="w", padx=16, pady=(0, 6))
+            self.cg_form.pack(fill="both", expand=True)
+            self.cg_fold_btn.configure(text="收起设置 ▴")
+
+    def _gilt_summary(self):
+        ym = self._gilt_ym()
+        rng = "" if not ym else (f"{ym[0]}-{ym[1]:02d}" + ("" if ym[:2] == ym[2:] else f" ~ {ym[2]}-{ym[3]:02d}"))
+        n = len(self._parse_farms(self.cg_farm.get(), LIST_TRANSFER)) if self.cg_farm.get().strip() else 0
+        parts = " + ".join(x for x, on in (("生长", self.cg_growth.get()), ("育种值", self.cg_ebv.get())) if on)
+        return f"{n} 个母猪场 · 来源 {self.cg_src.get()} · {rng} · {parts}"
+
+    def _combo_run_card(self, card):
+        hd = ttk.Frame(card)
+        hd.pack(fill="x", padx=16, pady=(12, 6))
+        ttk.Label(hd, text="任务与步骤", style="Section.TLabel").pack(side="left")
+        self.cg_count = ttk.Label(hd, text="", style="Hint.TLabel")
+        self.cg_count.pack(side="left", padx=(10, 0))
+        for txt, fn in (("清空列表", self._combo_clear_all), ("清除已完成", self._combo_clear_done),
+                        ("删除选中", self._combo_delete)):
+            b = ttk.Button(hd, text=txt, style="Link.TButton", command=fn)
+            b.pack(side="right", padx=(8, 0))
+            self.lock_widgets.append(b)
+        # 窗口矮时先保证下面的开始 / 停止和日志看得见：从下往上 pack，任务列表最后占剩下的空间
+        bot = ttk.Frame(card)
+        bot.pack(side="bottom", fill="x", padx=16, pady=(0, 12))
+        box = ttk.Frame(card)
+        box.pack(side="bottom", fill="x", padx=16, pady=(4, 6))
+        lg = ttk.Frame(card)
+        lg.pack(side="bottom", fill="x", padx=16, pady=(8, 0))
+        body = ttk.Frame(card)
+        body.pack(fill="both", expand=True, padx=16)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
+        tv = ttk.Treeview(body, columns=("st", "n", "t", "res"), show="tree headings", height=6)
+        tv.heading("#0", text="任务 / 步骤", anchor="w")
+        tv.column("#0", width=self.px(330), stretch=False)
+        for c, h, w in (("st", "状态", 90), ("n", "数量", 90), ("t", "耗时", 80), ("res", "结果 / 说明（双击打开）", 360)):
+            tv.heading(c, text=h, anchor="w")
+            tv.column(c, width=self.px(w), anchor="w", stretch=c == "res")
+        for st, col in (("ok", C["success"] if "success" in C else C["accent"]), ("fail", C["danger"]),
+                        ("start", C["accent"])):
+            tv.tag_configure(st, foreground=col)
+        tv.grid(row=0, column=0, sticky="nsew")
+        sb = ttk.Scrollbar(body, orient="vertical", command=tv.yview)
+        sb.grid(row=0, column=1, sticky="ns")
+        tv.configure(yscrollcommand=sb.set)
+        tv.bind("<Double-1>", self._combo_open)
+        self.cg_tree = tv
+        ttk.Label(lg, text="运行日志", style="Section.TLabel").pack(side="left")
+        ttk.Button(lg, text="打开日志文件", style="Link.TButton", command=lambda: _open_path(LOG_PATH)).pack(side="right")
+        ttk.Button(lg, text="清空", style="Link.TButton", command=self._combo_log_clear).pack(side="right", padx=(0, 8))
+        box.columnconfigure(0, weight=1)
+        self.cg_log = tk.Text(box, height=5, state="disabled", wrap="word", relief="flat", borderwidth=0,
+                              background=self.log_text.cget("background"), foreground=self.log_text.cget("foreground"),
+                              font=self.log_text.cget("font"), padx=6, pady=4)
+        self.cg_log.grid(row=0, column=0, sticky="ew")
+        for tag in ("time", "err", "warn", "ok", "head"):
+            try:
+                self.cg_log.tag_configure(tag, **{k: self.log_text.tag_cget(tag, k) for k in ("foreground",)
+                                                  if self.log_text.tag_cget(tag, k)})
+            except tk.TclError:
+                pass
+        lsb = ttk.Scrollbar(box, orient="vertical", command=self.cg_log.yview)
+        lsb.grid(row=0, column=1, sticky="ns")
+        self.cg_log.configure(yscrollcommand=lsb.set)
+        self.cg_prog = ttk.Progressbar(bot, maximum=1, value=0, length=self.px(240))
+        self.cg_prog.pack(side="left")
+        self.cg_status = ttk.Label(bot, text="还没有任务：在上面选好条件，点「＋ 添加任务」")
+        self.cg_status.pack(side="left", padx=(10, 0))
+        self.cg_start = ttk.Button(bot, text="▶ 开始运行", style="Big.Accent.TButton", command=self._start_combo)
+        self.cg_start.pack(side="right")
+        self.cg_stop = ttk.Button(bot, text="停止", command=self._stop)
+        self.cg_stop.pack(side="right", padx=(0, 8))
+        self.cg_stop.state(["disabled"])
+        self.lock_widgets.append(self.cg_start)
+        self._combo_count()
+
+    # ---- 组合任务列表
+    STEP_TEXT = {"wait": "○ 等待", "start": "● 进行中", "ok": "✓ 完成", "fail": "✗ 失败", "skip": "– 跳过",
+                 "stopped": "■ 已停止", "cancel": "– 未运行", "empty": "○ 无数据"}
+
+    def _combo_row(self, t):
+        st = t["state"]
+        return (self.STEP_TEXT.get(st, st), t.get("count", ""), t.get("elapsed", ""), t.get("note", ""))
+
+    def _combo_render(self, t, step=None):
+        tv = self.cg_tree
+        if step is None:
+            if tv.exists(t["iid"]):
+                tv.item(t["iid"], values=self._combo_row(t), tags=(t["state"],))
             return
-        for w in self.cg_recent.winfo_children():
-            w.destroy()
-        root = self.dir_var.get().strip() or default_root()
-        folder = self._kind_dir(root, "gilt")
-        files = sorted(glob.glob(os.path.join(folder, f"{cg.TITLE}_*.*")), key=os.path.getmtime, reverse=True)[:5] \
-            if os.path.isdir(folder) else []
-        if not files:
-            ttk.Label(self.cg_recent, text="还没有结果", style="Hint.TLabel").pack(anchor="w")
-        for p in files:
-            r = ttk.Frame(self.cg_recent)
-            r.pack(anchor="w", pady=1)
-            ttk.Label(r, text=os.path.basename(p)).pack(side="left")
-            ttk.Label(r, text=datetime.datetime.fromtimestamp(os.path.getmtime(p)).strftime("%Y-%m-%d %H:%M"),
-                      style="Hint.TLabel").pack(side="left", padx=(12, 0))
-            ttk.Button(r, text="打开", style="Link.TButton", command=lambda p=p: _open_path(p)).pack(
-                side="left", padx=(8, 0))
-            ttk.Button(r, text="所在文件夹", style="Link.TButton",
-                       command=lambda p=p: _open_path(os.path.dirname(p))).pack(side="left", padx=(4, 0))
+        iid = f"{t['iid']}:{step['key']}"
+        if tv.exists(iid):
+            tv.item(iid, values=self._combo_row(step), tags=(step["state"],))
+
+    def _combo_new_steps(self, t):
+        t["steps"] = [{"key": k, "label": lab, "state": "wait", "count": "", "elapsed": "", "note": "", "path": ""}
+                      for k, lab in cg.steps(self._payload(t))]
+
+    def _combo_add(self, params, desc, account=None):
+        account = (account or self._current_account()).strip()
+        key = ("gilt",) + tuple(sorted(params.items())) + (("account", account),)
+        old = next((t for t in self.combo_tasks if t["key"] == key), None)
+        if old is not None:
+            return old, False
+        t = dict(params, kind="gilt", key=key, desc=desc, state="wait", count="", elapsed="", note="", path="",
+                 account=account)
+        self._combo_new_steps(t)
+        t["iid"] = self.cg_tree.insert("", "end", text=desc, values=self._combo_row(t), open=True, tags=("wait",))
+        for stp in t["steps"]:
+            self.cg_tree.insert(t["iid"], "end", iid=f"{t['iid']}:{stp['key']}", text=stp["label"],
+                                values=self._combo_row(stp), tags=("wait",))
+        self.combo_tasks.append(t)
+        self._combo_count()
+        return t, True
+
+    def _combo_count(self):
+        if not hasattr(self, "cg_count"):
+            return
+        n = len(self.combo_tasks)
+        ok = sum(t["state"] == "ok" for t in self.combo_tasks)
+        self.cg_count.configure(text=f"共 {n} 个任务 · 已完成 {ok}" if n else "")
+        if not self.combo_running and hasattr(self, "cg_status"):
+            self.cg_status.configure(text=f"{n} 个任务待运行" if any(t["state"] != "ok" for t in self.combo_tasks)
+                                     else ("全部完成" if n else "还没有任务：在上面选好条件，点「＋ 添加任务」"))
+
+    def _combo_remove(self, tasks):
+        for t in tasks:
+            if self.cg_tree.exists(t["iid"]):
+                self.cg_tree.delete(t["iid"])
+            self.combo_tasks.remove(t)
+        self._combo_count()
+
+    def _combo_delete(self):
+        if self.running:
+            return
+        sel = {i.split(":")[0] for i in self.cg_tree.selection()}
+        self._combo_remove([t for t in self.combo_tasks if t["iid"] in sel])
+
+    def _combo_clear_done(self):
+        if not self.running:
+            self._combo_remove([t for t in self.combo_tasks if t["state"] in ("ok", "empty")])
+
+    def _combo_clear_all(self):
+        if not self.running:
+            self._combo_remove(list(self.combo_tasks))
+
+    def _combo_open(self, e):
+        iid = self.cg_tree.identify_row(e.y)
+        if not iid:
+            return
+        tid, _, key = iid.partition(":")
+        t = next((x for x in self.combo_tasks if x["iid"] == tid), None)
+        if t is None:
+            return
+        item = next((x for x in t["steps"] if x["key"] == key), None) if key else t
+        p = (item or {}).get("path")
+        if p and os.path.exists(p):
+            _open_path(p)
+
+    def _combo_log(self, line):
+        self._append_log(line)                            # 同时写进总日志和日志文件
+        full = f"[{clock.now().strftime('%H:%M:%S')}] "
+        tag = ()
+        if re.search(r"失败|错误|异常|超时", line):
+            tag = ("err",)
+        elif re.search(r"警告|无数据|提示", line):
+            tag = ("warn",)
+        elif re.search(r"已导出|完成|成功", line):
+            tag = ("ok",)
+        elif line.startswith("----") or line.startswith("===="):
+            tag = ("head",)
+        self.cg_log.configure(state="normal")
+        self.cg_log.insert("end", full, ("time",))
+        self.cg_log.insert("end", line + "\n", tag)
+        if int(self.cg_log.index("end-1c").split(".")[0]) > 3000:
+            self.cg_log.delete("1.0", "500.0")
+        self.cg_log.see("end")
+        self.cg_log.configure(state="disabled")
+
+    def _combo_log_clear(self):
+        self.cg_log.configure(state="normal")
+        self.cg_log.delete("1.0", "end")
+        self.cg_log.configure(state="disabled")
+
+    # ---- 组合任务运行（和「数据下载」共用浏览器：同一时间只能跑一边）
+    def _start_combo(self, only=None, auto=False):
+        if self.running:
+            return False
+        run = list(only) if only is not None else [t for t in self.combo_tasks if t["state"] not in ("ok", "empty")]
+        if not run:
+            if only is None and self.combo_tasks and not auto and \
+                    messagebox.askyesno("提示", "列表中的任务都已完成，是否全部重新运行？"):
+                run = list(self.combo_tasks)
+            else:
+                if not auto:
+                    messagebox.showwarning("提示", "请先在上面选好条件，点「＋ 添加任务」")
+                return False
+        groups = group_accounts(run, self._current_account())
+        batches_acct = [(a, self._password_for(a)) for a, _ in groups]
+        if any(not p for _, p in batches_acct):
+            msg = "请先在「设置 › 账号」填好密码"
+            if auto:
+                self._combo_log("定时运行未能开始：" + msg)
+            else:
+                messagebox.showwarning("提示", msg)
+            return False
+        root_dir = os.path.abspath(self.dir_var.get().strip() or default_root())
+        if not dir_usable(root_dir):
+            msg = f"保存目录「{root_dir}」不可用，请到「设置 › 保存位置」重新选择"
+            if auto:
+                self._combo_log(msg)
+            else:
+                messagebox.showwarning("提示", msg)
+            return False
+        for k in ("gilt", "transfer", "genetic", "ebv"):
+            KINDS[k][1].CONFIG["DOWNLOAD_DIR"] = self._kind_dir(root_dir, k)
+        core.CONFIG["KEEP_LOGIN"] = bool(self.keep_login_var.get())
+        core.CONFIG["API_MODE"] = bool(self.api_var.get())
+        maps = getattr(tr.CONFIG, "maps", None)
+        if maps and maps[0] is not core.CONFIG:
+            maps[0]["API_MODE"] = bool(self.api_var.get())
+        self._apply_folder_config()
+        core.HEADLESS = bool(self.headless_var.get())
+        core.STOP_EVENT = threading.Event()
+        core.PROGRESS_HOOK = lambda n, total, unit="条": self.msg_q.put(("cprogress", n, total, unit))
+        run = [t for _, ts in groups for t in ts]
+        batches = [(acct, pwd, [(cg.ADAPTER, [self._payload(t) for t in ts])])
+                   for (acct, ts), (_a, pwd) in zip(groups, batches_acct)]
+        for t in run:
+            t.update(state="wait", count="", elapsed="", note="", path="")
+            self._combo_new_steps(t)
+            for stp in t["steps"]:
+                self._combo_render(t, stp)
+            self._combo_render(t)
+        self.combo_run, self.combo_cur, self.combo_step = run, None, None
+        self.combo_done = 0
+        self.cg_prog.configure(maximum=len(run), value=0)
+        self.run_t0 = time.time()
+        self.stop_requested = False
+        self.auto_run = auto
+        self.combo_running = True
+        self._set_running(True)
+        if self.cg_form.winfo_manager():          # 运行时收起设置，让任务列表和日志更大
+            self._combo_fold()
+        self.cg_stop.state(["!disabled"])
+        self._combo_log(f"开始运行 {len(run)} 个组合任务（{'后台运行' if core.HEADLESS else '显示浏览器'}）")
+        try:
+            self.worker = threading.Thread(target=self._work_combo, args=(batches,), daemon=True)
+            self.worker.start()
+        except Exception as e:
+            self._combo_log(f"启动失败：{type(e).__name__}: {e}")
+            self._combo_finish()
+            return False
+        return True
+
+    def _work_combo(self, batches):
+        core.LOG_HOOK = lambda line: self.msg_q.put(("clog", re.sub(r"^\[\d{2}:\d{2}:\d{2}\]\s*", "", line)))
+        cg.STEP_HOOK = lambda key, state, info: self.msg_q.put(("cstep", key, state, info))
+        total = sum(len(p) for _, _, segs in batches for _, p in segs)
+        n_ok = 0
+        try:
+            res = core.run_accounts(batches, status_fn=lambda i, n, st, info=None: self.msg_q.put(
+                ("cstatus", i, st, info)))
+            n_ok = len(res)
+            self.msg_q.put(("cdone", n_ok, total))
+        except core.StopRequested:
+            self.msg_q.put(("cdone", n_ok, total))
+        except (core.LoginFatal, SystemExit) as e:
+            self.msg_q.put(("cerror", str(e)))
+        except BaseException as e:
+            self.msg_q.put(("cerror", f"{type(e).__name__}: {e}\n{traceback.format_exc()}"))
+        finally:
+            core.LOG_HOOK = None
+            core.PROGRESS_HOOK = None
+            cg.STEP_HOOK = None
+
+    def _combo_msg(self, kind, payload):
+        if kind == "clog":
+            self._combo_log(payload[0])
+        elif kind == "cstatus":
+            i, st, info = payload
+            if not 1 <= i <= len(self.combo_run):
+                return
+            t = self.combo_run[i - 1]
+            if st == "start":
+                self.combo_cur, self.combo_t0 = t, time.time()
+                t.update(state="start", note="进行中…")
+            else:
+                t["elapsed"] = core.fmt_secs(time.time() - self.combo_t0) if self.combo_cur is t else t["elapsed"]
+                t["state"] = st
+                if st == "ok" and isinstance(info, dict):
+                    t.update(path=info.get("path", ""), count=f"{info.get('total', '')} 头",
+                             note=os.path.basename(info.get("path", "")))
+                elif st in ("fail", "empty", "stopped"):
+                    t["note"] = str(info or ("无数据" if st == "empty" else ""))
+                for stp in t["steps"]:               # 没做到的步骤
+                    if stp["state"] in ("wait", "start"):
+                        stp["state"] = "skip" if st in ("fail", "empty") else ("stopped" if st == "stopped"
+                                                                                else stp["state"])
+                        self._combo_render(t, stp)
+                if st in ("ok", "empty", "fail"):
+                    self.combo_done += 1
+                    self.cg_prog.configure(value=self.combo_done)
+                if self.combo_cur is t:
+                    self.combo_cur = None
+            self._combo_render(t)
+            self._combo_count()
+        elif kind == "cstep":
+            key, st, info = payload
+            t = self.combo_cur
+            if t is None:
+                return
+            if st == "reset":
+                for stp in t["steps"]:
+                    stp.update(state="wait", count="", elapsed="", note="", path="")
+                    self._combo_render(t, stp)
+                return
+            stp = next((x for x in t["steps"] if x["key"] == key), None)
+            if stp is None:
+                return
+            if st == "start":
+                stp.update(state="start", note="进行中…", t0=time.time())
+                self.combo_step = stp
+            else:
+                stp["state"] = st
+                stp["elapsed"] = core.fmt_secs(time.time() - stp.get("t0", time.time()))
+                for k in ("count", "note", "path"):
+                    if info.get(k) is not None:
+                        stp[k] = info[k]
+                if self.combo_step is stp:
+                    self.combo_step = None
+            self._combo_render(t, stp)
+        elif kind == "cprogress":
+            n, total, unit = payload
+            stp = self.combo_step
+            if stp is not None and self.combo_cur is not None:
+                stp["count"] = f"{n}/{total}" if total else str(n)
+                stp["note"] = f"进行中：第 {n}/{total or '?'} {unit}"
+                self._combo_render(self.combo_cur, stp)
+        elif kind == "cdone":
+            n_ok, total = payload
+            stopped = self.stop_requested
+            dur = core.fmt_secs(time.time() - self.run_t0)
+            self._combo_finish()
+            fail = sum(t["state"] == "fail" for t in self.combo_run)
+            msg = ("已停止" if stopped else f"全部结束：完成 {n_ok}/{total} 个任务" + (f"，失败 {fail} 个" if fail else "")) \
+                + f"，用时 {dur}"
+            self._combo_log(msg)
+            self.cg_status.configure(text=msg)
+            if self.auto_run:
+                self._after_auto_run()
+        elif kind == "cerror":
+            self._combo_finish()
+            self._combo_log("发生错误：" + payload[0])
+            self.cg_status.configure(text="出错：" + payload[0].splitlines()[0][:80])
+            if self.auto_run:
+                self._after_auto_run()
+            else:
+                messagebox.showerror("错误", payload[0].splitlines()[0])
+
+    def _combo_finish(self):
+        for t in getattr(self, "combo_run", []):
+            if t["state"] in ("wait", "start"):
+                t["state"] = "cancel" if t["state"] == "wait" else "stopped"
+                for stp in t["steps"]:
+                    if stp["state"] in ("wait", "start"):
+                        stp["state"] = "cancel" if stp["state"] == "wait" else "stopped"
+                        self._combo_render(t, stp)
+                self._combo_render(t)
+        self.combo_running = False
+        self._set_running(False)
+        self.cg_stop.state(["disabled"])
+        self.combo_cur = self.combo_step = None
+        core.STOP_EVENT = None
+        self._combo_count()
+
+    def _combo_tick(self, now):
+        t, stp = self.combo_cur, self.combo_step
+        if self.stop_requested:
+            self.cg_status.configure(text="正在停止…")
+            return
+        if t is None:
+            head = "正在启动浏览器并登录…" if not self.combo_done else "准备下一个任务…"
+        else:
+            idx = self.combo_run.index(t) + 1
+            head = f"第 {idx}/{len(self.combo_run)} 个 · {t['desc'].split(' ·')[0]}" + (f" · {stp['label']}" if stp else "")
+            t["elapsed"] = core.fmt_secs(now - self.combo_t0)
+            self._combo_render(t)
+            if stp is not None and stp.get("t0"):
+                stp["elapsed"] = core.fmt_secs(now - stp["t0"])
+                self._combo_render(t, stp)
+        self.cg_status.configure(text=f"{head} · 已用时 {core.fmt_secs(now - self.run_t0)}")
 
     def _add_gilt(self):
         if self.running:
@@ -2410,15 +2811,13 @@ class App:
             return
         added = dup = 0
         for a, b in month_ranges(*ym, True):
-            r = self._add_gilt_task(a, b, sows, self.cg_src.get(), self.cg_trait.get(),
-                                    self.cg_growth.get(), self.cg_ebv.get())
-            added += bool(r)
-            dup += not r
-        self._after_add(added, dup)
+            t, new = self._add_gilt_task(a, b, sows, self.cg_src.get(), self.cg_trait.get(),
+                                         self.cg_growth.get(), self.cg_ebv.get())
+            added += new
+            dup += not new
         self._save_settings()
-        if added:
-            self.main_nb.select(0)
-            self.status_var.set(self.status_var.get() + "（后备转母猪任务在任务列表最后）")
+        self.cg_status.configure(text=f"已添加 {added} 个任务" + (f"（{dup} 个已在列表里）" if dup else "")
+                                 + "，点「▶ 开始运行」")
 
     def _add_gilt_task(self, a, b, sows, src_type, trait, growth, ebv, account=None):
         src = tuple(self._gilt_src_farms(src_type))
@@ -2426,9 +2825,8 @@ class App:
         b = b if isinstance(b, str) else b.isoformat()
         parts = "生长 + 育种值" if growth and ebv else "生长" if growth else "育种值"
         desc = f"{a[:7]} · {parts}（{len(sows)} 个母猪场，来源：{src_type}）"
-        t, new = self._add("gilt", desc, account=account, start=a, end=b, sow=tuple(sows), src=src,
-                           src_type=src_type, trait=trait, growth=bool(growth), ebv=bool(ebv))
-        return new
+        return self._combo_add(dict(start=a, end=b, sow=tuple(sows), src=src, src_type=src_type, trait=trait,
+                                    growth=bool(growth), ebv=bool(ebv)), desc, account=account)
 
     def _ym(self):
         try:
@@ -4267,6 +4665,7 @@ class App:
             "report_org": self.r_org.get().strip(),
             "report_last": {"start": self.r_start.get().strip(), "end": self.r_end.get().strip()},
             "split_month": bool(self.split_var.get()),
+            "combo_side_open": getattr(self, "cg_side_open", True),
             "gilt_last": ({"farm": self.cg_farm.get().strip(), "src_type": self.cg_src.get(),
                            "trait": self.cg_trait.get(), "growth": bool(self.cg_growth.get()),
                            "ebv": bool(self.cg_ebv.get())} if hasattr(self, "cg_farm") else {}),
@@ -4896,6 +5295,9 @@ class App:
         if not self.running or now - self._last_tick < 1:
             return
         self._last_tick = now
+        if getattr(self, "combo_running", False):
+            self._combo_tick(now)
+            return
         if not self.stop_requested:
             total = len(self.run_list)
             if self.cur_task is None and self.done_count == 0:
@@ -4946,6 +5348,8 @@ class App:
                         self._render(self.cur_task)
                 elif kind == "done":
                     self._on_done(*payload)
+                elif kind.startswith("c") and kind in ("clog", "cstatus", "cstep", "cprogress", "cdone", "cerror"):
+                    self._combo_msg(kind, payload)
                 elif kind == "error":
                     text, detail = payload
                     self._finish_running()
@@ -5004,7 +5408,8 @@ class App:
         self.status_var.set(f"{summary}，用时 {dur}")
         self._append_log(f"全部结束：{summary}，用时 {dur}")
         if self.auto_run:
-            self._after_auto_run()
+            if not self._run_pending_combo():
+                self._after_auto_run()
             return
         msg = f"下载结束：{summary}，用时 {dur}。"
         if fail:
@@ -5064,7 +5469,7 @@ class App:
         self._save_settings()
         a, b = sp.date_range(self.sched["rule"])
         self._append_log(f"定时下载：日期范围「{self.sched['rule']}」= {a} ~ {b}")
-        objs = []
+        objs, combo_objs = [], []
         self._apply_refresh_months()
         n_skip = 0
         for kind, params in sp.expand(self.sched["templates"], self.sched["rule"]):
@@ -5092,18 +5497,12 @@ class App:
                 desc = ev.task_name(ev.make_task(list(params["codes"])))
             elif kind == "pedigree":
                 desc = pd.task_name(pd.make_task(list(params["codes"]), list(params["farms"]), params["status"]))
-            elif kind == "gilt":
-                t = None
-                if self._add_gilt_task(params["start"], params["end"], list(params["sow"]), params["src_type"],
-                                       params["trait"], params["growth"], params["ebv"],
-                                       account=params.get("account")):
-                    t = self.tasks[-1]
-                else:
-                    src = tuple(self._gilt_src_farms(params["src_type"]))
-                    t = next((x for x in self.tasks if x["kind"] == "gilt" and x["start"] == params["start"]
-                              and x["sow"] == tuple(params["sow"]) and x["src"] == src), None)
-                if t is not None and t not in objs:
-                    objs.append(t)
+            elif kind == "gilt":                 # 组合任务：放到「组合任务」页，下载任务跑完后接着在那里运行
+                t, _ = self._add_gilt_task(params["start"], params["end"], list(params["sow"]), params["src_type"],
+                                           params["trait"], params["growth"], params["ebv"],
+                                           account=params.get("account"))
+                if t not in combo_objs:
+                    combo_objs.append(t)
                 continue
             else:
                 desc = f"{params['farm']} · {params['stage']}"
@@ -5115,15 +5514,26 @@ class App:
         self._refresh_count()
         if n_skip:
             self._append_log(f"定时下载：{n_skip} 个整月以前已下载，跳过")
+        self._pending_combo = (combo_objs, auto) if combo_objs and objs else None
         if not objs:
+            if combo_objs:
+                return self._start_combo(only=combo_objs, auto=auto)
             self._append_log("定时下载：没有需要下载的任务")
             return False
         return self._start(only=objs, auto=auto)
 
+    def _run_pending_combo(self):
+        """定时下载里有组合任务：下载任务跑完后，接着在「组合任务」页运行。返回是否已开始。"""
+        pend, self._pending_combo = getattr(self, "_pending_combo", None), None
+        if not pend:
+            return False
+        self._append_log("接着运行定时下载里的组合任务（在「组合任务」页）")
+        return self._start_combo(only=pend[0], auto=pend[1])
+
     def _templates_from_list(self):
         """把当前任务列表变成任务模板（去掉日期，同样的场 / 字段只留一个）。"""
         out = []
-        for t in self.tasks:
+        for t in self.tasks + getattr(self, "combo_tasks", []):
             if t["kind"] == "report":
                 tp = {"kind": "report", "org": t.get("org", ""), "field": t["field"]}
             elif t["kind"] == "transfer":
