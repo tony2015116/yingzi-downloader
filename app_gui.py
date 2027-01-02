@@ -2055,10 +2055,11 @@ class App:
         row.grid(row=1, column=1, sticky="w")
         self.t_out, self.t_in = tk.StringVar(value=IO_ANY), tk.StringVar(value=IO_ANY)
         self.t_io_boxes = []
-        for txt, v in (("转出场", self.t_out), ("转入场", self.t_in)):
+        for txt, v, other in (("转出场", self.t_out, self.t_in), ("转入场", self.t_in, self.t_out)):
             ttk.Label(row, text=txt).pack(side="left", padx=(0 if txt == "转出场" else 16, 6))
             cb = ttk.Combobox(row, textvariable=v, width=14, height=25)
-            cb.configure(postcommand=lambda cb=cb: cb.configure(values=self._io_choices()))
+            # 下拉里不列出另一个框已选的场：转出场和转入场不能是同一个
+            cb.configure(postcommand=lambda cb=cb, other=other: cb.configure(values=self._io_choices(other.get())))
             cb.pack(side="left")
             self.t_io_boxes.append(cb)
             self.lock_widgets.append(cb)
@@ -2072,6 +2073,8 @@ class App:
             self.lock_widgets.append(b)
         self.t_io_hint = ttk.Label(row, text="", style="Hint.TLabel")
         self.t_io_hint.pack(side="left", padx=(12, 0))
+        self.t_out.trace_add("write", lambda *a: self._io_exclusive(self.t_out, self.t_in))
+        self.t_in.trace_add("write", lambda *a: self._io_exclusive(self.t_in, self.t_out))
         for v in (self.t_out, self.t_in, self.t_farm):
             v.trace_add("write", lambda *a: self._show_io())
         self._show_io()
@@ -2126,8 +2129,20 @@ class App:
         self.lock_widgets.append(b)
         self._show_range()
 
-    def _io_choices(self):
-        return [IO_ANY, tr.QUERY_FARM] + [f["name"] for f in self.farms]
+    def _io_choices(self, exclude=""):
+        ex = exclude.strip()
+        return [c for c in [IO_ANY, tr.QUERY_FARM] + [f["name"] for f in self.farms] if c == IO_ANY or c != ex]
+
+    def _io_exclusive(self, changed, other):
+        """转出场和转入场选成同一个时，把另一个改回「不限」（查询场只有一个时，（查询场）和这个场名也算同一个）。"""
+        a, b = changed.get().strip(), other.get().strip()
+        if a in tr.ALL_VALUES or b in tr.ALL_VALUES:
+            return
+        farms = self._parse_farms(self.t_farm.get(), LIST_TRANSFER) if hasattr(self, "t_farm") else []
+        fm = farms[0] if len(farms) == 1 else None
+        same = a == b or (fm is not None and tr.resolve_inout(fm, a) == tr.resolve_inout(fm, b))
+        if same:
+            other.set(IO_ANY)
 
     def _io_values(self):
         """界面上的转出场、转入场（不限 → ""）。"""
