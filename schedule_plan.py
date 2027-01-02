@@ -189,7 +189,8 @@ def _template_desc(t):
         return f"育种值查询 · 国标{len(t.get('codes') or [])}个（不按日期）"
     if t["kind"] == "gilt":
         parts = " + ".join(x for x, on in (("生长", t.get("growth", True)), ("育种值", t.get("ebv", True))) if on)
-        return f"后备转母猪 · {len(t.get('sow') or [])} 个母猪场 · 来源 {t.get('src_type') or '后备场'} · {parts}（按月）"
+        return (f"转群个体性能 · {t.get('src_type') or '后备场'} → {len(t.get('sow') or [])} 个转入场 · {parts}"
+                f" · .{t.get('fmt') or 'rds'}（按月）")
     if t["kind"] == "pedigree":
         fs = t.get("farms") or []
         return (f"系谱查询 · 国标{len(t.get('codes') or [])}个 · {len(fs)} 个场 · "
@@ -227,7 +228,8 @@ def _expand_one(t, a, b, out):
         for x, y in split_months(a, b):
             out.append(("gilt", {"start": x.isoformat(), "end": y.isoformat(), "sow": tuple(t.get("sow") or ()),
                                  "src_type": t.get("src_type") or "后备场", "trait": t.get("trait") or "生长性状",
-                                 "growth": bool(t.get("growth", True)), "ebv": bool(t.get("ebv", True))}))
+                                 "growth": bool(t.get("growth", True)), "ebv": bool(t.get("ebv", True)),
+                                 "fmt": t.get("fmt") or "", "keep_raw": bool(t.get("keep_raw", True))}))
     elif t["kind"] == "ebv":
         out.append(("ebv", {"codes": tuple(t.get("codes") or ())}))
     elif t["kind"] == "pedigree":

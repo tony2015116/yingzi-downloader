@@ -371,7 +371,7 @@ def _valid_date(s):
 
 
 def gilt_fmt():
-    """组合任务「后备转母猪」的导出格式：跟「数据处理」页猪只转移的导出格式（.rds / .csv）。"""
+    """组合任务没选过导出格式时的默认值：跟「数据处理」页猪只转移的导出格式（.rds / .csv）。"""
     try:
         import app_fpf
         return app_fpf.after_format("transfer")
@@ -2187,7 +2187,7 @@ class App:
             self.t_io_hint.configure(text=text)
 
     # ---------------------------------------------------------------- 组合任务
-    COMBOS = [("gilt", "后备转母猪", "转移 + 生长性能 + 育种值")]
+    COMBOS = [("gilt", "转群个体性能", "转移 + 生长性能 + 育种值")]
 
     def _build_combo_page(self, page):
         """「组合任务」页：左边组合任务列表（可收起，以后继续往 COMBOS 里加）；右边上面是设置，下面是本页的
@@ -2242,10 +2242,10 @@ class App:
         today = clock.today()
         hd = ttk.Frame(card)
         hd.pack(fill="x", padx=16, pady=(12, 2))
-        ttk.Label(hd, text="后备转母猪：转移 + 生长性能 + 育种值", style="Section.TLabel").pack(side="left")
+        ttk.Label(hd, text="转群个体性能：转移 + 生长性能 + 育种值", style="Section.TLabel").pack(side="left")
         self.cg_fold_btn = ttk.Button(hd, text="收起设置 ▴", style="Link.TButton", command=self._combo_fold)
         self.cg_fold_btn.pack(side="right")
-        self.cg_desc = ttk.Label(card, text="每月从后备场转到母猪场的个体，查询生长性能和育种值，按国标编码合并成一张表导出",
+        self.cg_desc = ttk.Label(card, text="每月从某类场（如后备场）转到所选转入场（母猪场、公猪站等）的个体，查询生长性能和育种值，按国标编码合并成一张表导出",
                                  style="Hint.TLabel")
         self.cg_desc.pack(anchor="w", padx=16, pady=(0, 6))
         f = ttk.Frame(card, padding=(16, 4, 16, 12))
@@ -2255,7 +2255,7 @@ class App:
         f.columnconfigure(1, weight=1)
         lp = {"sticky": "w", "padx": (0, 10), "pady": 3}
 
-        ttk.Label(f, text="转入的母猪场").grid(row=0, column=0, **lp)
+        ttk.Label(f, text="转入场").grid(row=0, column=0, **lp)
         row = ttk.Frame(f)
         row.grid(row=0, column=1, sticky="ew", pady=3)
         row.columnconfigure(0, weight=1)
@@ -2332,18 +2332,30 @@ class App:
             side="left", padx=(14, 0))
 
         ttk.Label(f, text="输出").grid(row=5, column=0, **lp)
-        self.cg_out = ttk.Label(f, text="")
-        self.cg_out.grid(row=5, column=1, sticky="w", pady=3)
+        row = ttk.Frame(f)
+        row.grid(row=5, column=1, sticky="w", pady=3)
+        fmts = {"rds": "R 文件（.rds）", "csv": "CSV 文件（.csv）", "xlsx": "Excel 文件（.xlsx）"}
+        self.cg_fmt_names = fmts
+        self.cg_fmt = tk.StringVar(value=fmts.get(last.get("fmt") or gilt_fmt(), fmts["rds"]))
+        cb = ttk.Combobox(row, textvariable=self.cg_fmt, values=list(fmts.values()), state="readonly", width=16)
+        cb.pack(side="left")
+        self.lock_widgets.append(cb)
+        self.cg_raw = tk.BooleanVar(value=last.get("keep_raw", True))
+        c = ttk.Checkbutton(row, text="复制原始数据到「原始数据」文件夹", variable=self.cg_raw)
+        c.pack(side="left", padx=(16, 0))
+        self.lock_widgets.append(c)
+        self.cg_out = ttk.Label(f, text="", style="Hint.TLabel")
+        self.cg_out.grid(row=6, column=1, sticky="w", pady=(0, 3))
 
         bot = ttk.Frame(f)
-        bot.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        bot.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         ttk.Label(bot, text="每个月一个任务，分步骤显示在下面，在本页运行；定时下载：在「设置 › 定时下载」里用当前任务列表生成模板",
                   style="Hint.TLabel").pack(side="left")
         b = ttk.Button(bot, text="＋ 添加任务", style="Accent.TButton", command=self._add_gilt)
         b.pack(side="right")
         self.lock_widgets.append(b)
         for v in (self.cg_y1, self.cg_m1, self.cg_y2, self.cg_m2, self.cg_growth, self.cg_ebv, self.cg_src,
-                  self.cg_farm):
+                  self.cg_farm, self.cg_fmt, self.cg_raw):
             v.trace_add("write", lambda *a: self._gilt_refresh())
         self._gilt_refresh()
 
@@ -2362,7 +2374,20 @@ class App:
         return [x["name"] for x in self.farms if t in x["types"]]
 
     def _gilt_fmt(self):
-        return gilt_fmt()
+        rev = {v: k for k, v in getattr(self, "cg_fmt_names", {}).items()}
+        return rev.get(self.cg_fmt.get(), gilt_fmt()) if hasattr(self, "cg_fmt") else gilt_fmt()
+
+    def _gilt_dest(self, farms):
+        """转入场的类型说明（用在任务名、文件名里）：所选场共同的类型；没有共同类型时列出各场类型。"""
+        types = [next((f["types"] for f in self.farms if f["name"] == n), []) for n in farms]
+        if not types:
+            return "转入场"
+        common = [t for t in self.farm_types if all(t in ts for ts in types)] + \
+                 [t for t in types[0] if all(t in ts for ts in types) and t not in self.farm_types]
+        if common:
+            return common[0]
+        firsts = list(dict.fromkeys(ts[0] for ts in types if ts))
+        return "、".join(firsts[:3]) if firsts else "转入场"
 
     def _gilt_refresh(self):
         """来源场提示、已选场数、输出文件名、最近结果。"""
@@ -2372,16 +2397,19 @@ class App:
         self.cg_src_hint.configure(text=("当前包括：" + "、".join(src[:6]) + (" 等" if len(src) > 6 else "")
                                          + "（按场列表的类型，新加的场自动包括）") if src
                                    else f"场列表里还没有「{self.cg_src.get()}」类型的场：到「设置 › 场列表」设置类型")
-        n = len(self._parse_farms(self.cg_farm.get(), LIST_TRANSFER)) if self.cg_farm.get().strip() else 0
-        self.cg_info.configure(text=f"已选 {n} / {len(self.farms)}")
+        sel = self._parse_farms(self.cg_farm.get(), LIST_TRANSFER) if self.cg_farm.get().strip() else []
+        self.cg_info.configure(text=f"已选 {len(sel)} / {len(self.farms)}")
         ym = self._gilt_ym()
-        t = cg.make_task("2000-01-01", "2000-01-31", [], [], growth=self.cg_growth.get(), ebv=self.cg_ebv.get(),
-                         fmt=self._gilt_fmt())
+        t = cg.make_task("2000-01-01", "2000-01-31", [], [], src_type=self.cg_src.get(), growth=self.cg_growth.get(),
+                         ebv=self.cg_ebv.get(), fmt=self._gilt_fmt(), dest=self._gilt_dest(sel))
         base = os.path.basename(cg.out_path(t, "x"))
         if ym:
             y1, m1, y2, m2 = ym
             a, b = base.replace("2000-01", f"{y1}-{m1:02d}"), base.replace("2000-01", f"{y2}-{m2:02d}")
-            self.cg_out.configure(text=a if a == b else f"{a} … {b}（存到下载文件夹的「{cg.TITLE}」里）")
+            stem, ext = os.path.splitext(a)
+            name = a if a == b else f"{stem} … {y2}-{m2:02d}{ext}"
+            where = f"存到「{cg.TITLE}」文件夹" + ("，原始数据在其中的「原始数据」" if self.cg_raw.get() else "")
+            self.cg_out.configure(text=f"{name} · {where}")
         else:
             self.cg_out.configure(text="请正确填写起止年月")
         if hasattr(self, "cg_summary") and self.cg_summary.winfo_manager():
@@ -2406,7 +2434,9 @@ class App:
         rng = "" if not ym else (f"{ym[0]}-{ym[1]:02d}" + ("" if ym[:2] == ym[2:] else f" ~ {ym[2]}-{ym[3]:02d}"))
         n = len(self._parse_farms(self.cg_farm.get(), LIST_TRANSFER)) if self.cg_farm.get().strip() else 0
         parts = " + ".join(x for x, on in (("生长", self.cg_growth.get()), ("育种值", self.cg_ebv.get())) if on)
-        return f"{n} 个母猪场 · 来源 {self.cg_src.get()} · {rng} · {parts}"
+        sel = self._parse_farms(self.cg_farm.get(), LIST_TRANSFER) if self.cg_farm.get().strip() else []
+        return (f"{self.cg_src.get()} → {self._gilt_dest(sel)}（{n} 个转入场） · {rng} · {parts} · "
+                f"{self.cg_fmt.get()}")
 
     def _combo_run_card(self, card):
         hd = ttk.Frame(card)
@@ -2432,7 +2462,7 @@ class App:
         body.rowconfigure(0, weight=1)
         tv = ttk.Treeview(body, columns=("st", "n", "t", "res"), show="tree headings", height=6)
         tv.heading("#0", text="任务 / 步骤", anchor="w")
-        tv.column("#0", width=self.px(330), stretch=False)
+        tv.column("#0", width=self.px(340), stretch=False)
         for c, h, w in (("st", "状态", 90), ("n", "数量", 90), ("t", "耗时", 80), ("res", "结果 / 说明（双击打开）", 360)):
             tv.heading(c, text=h, anchor="w")
             tv.column(c, width=self.px(w), anchor="w", stretch=c == "res")
@@ -2824,7 +2854,7 @@ class App:
             return
         sows = self._parse_farms(self.cg_farm.get(), LIST_TRANSFER) if self.cg_farm.get().strip() else []
         if not sows:
-            messagebox.showwarning("提示", "请点「转入的母猪场」勾选场")
+            messagebox.showwarning("提示", "请点「转入场」勾选场")
             return
         src = self._gilt_src_farms()
         if not src:
@@ -2837,21 +2867,25 @@ class App:
         added = dup = 0
         for a, b in month_ranges(*ym, True):
             t, new = self._add_gilt_task(a, b, sows, self.cg_src.get(), self.cg_trait.get(),
-                                         self.cg_growth.get(), self.cg_ebv.get())
+                                         self.cg_growth.get(), self.cg_ebv.get(), fmt=self._gilt_fmt(),
+                                         keep_raw=self.cg_raw.get())
             added += new
             dup += not new
         self._save_settings()
         self.cg_status.configure(text=f"已添加 {added} 个任务" + (f"（{dup} 个已在列表里）" if dup else "")
                                  + "，点「▶ 开始运行」")
 
-    def _add_gilt_task(self, a, b, sows, src_type, trait, growth, ebv, account=None):
+    def _add_gilt_task(self, a, b, sows, src_type, trait, growth, ebv, account=None, fmt=None, keep_raw=True):
         src = tuple(self._gilt_src_farms(src_type))
         a = a if isinstance(a, str) else a.isoformat()
         b = b if isinstance(b, str) else b.isoformat()
+        dest = self._gilt_dest(sows)
+        fmt = fmt if fmt in cg.FORMATS else gilt_fmt()
         parts = "生长 + 育种值" if growth and ebv else "生长" if growth else "育种值"
-        desc = f"{a[:7]} · {parts}（{len(sows)} 个母猪场，来源：{src_type}）"
+        desc = f"{a[:7]} · {src_type} → {dest} · {parts}"
         return self._combo_add(dict(start=a, end=b, sow=tuple(sows), src=src, src_type=src_type, trait=trait,
-                                    growth=bool(growth), ebv=bool(ebv)), desc, account=account)
+                                    growth=bool(growth), ebv=bool(ebv), dest=dest, fmt=fmt,
+                                    keep_raw=bool(keep_raw)), desc, account=account)
 
     def _ym(self):
         try:
@@ -4693,7 +4727,8 @@ class App:
             "combo_side_open": getattr(self, "cg_side_open", True),
             "gilt_last": ({"farm": self.cg_farm.get().strip(), "src_type": self.cg_src.get(),
                            "trait": self.cg_trait.get(), "growth": bool(self.cg_growth.get()),
-                           "ebv": bool(self.cg_ebv.get())} if hasattr(self, "cg_farm") else {}),
+                           "ebv": bool(self.cg_ebv.get()), "fmt": self._gilt_fmt(),
+                           "keep_raw": bool(self.cg_raw.get())} if hasattr(self, "cg_farm") else {}),
             "transfer_last": {"farm": self.t_farm.get().strip(),
                               **({"y1": ym[0], "m1": ym[1], "y2": ym[2], "m2": ym[3]} if ym else {})},
             "sow_stages": [k for k, v in self.stage_vars.items() if v.get()],
@@ -5098,7 +5133,8 @@ class App:
             return pd.make_task(list(t["codes"]), list(t["farms"]), t["status"])
         if t["kind"] == "gilt":
             return cg.make_task(t["start"], t["end"], t["sow"], t["src"], t["src_type"], t["trait"],
-                                t["growth"], t["ebv"], fmt=gilt_fmt())
+                                t["growth"], t["ebv"], fmt=t.get("fmt") or gilt_fmt(), dest=t.get("dest") or "转入场",
+                                keep_raw=t.get("keep_raw", True))
         return {"farm": t["farm"], "stage": t["stage"]}
 
     def _start(self, only=None, auto=False):
@@ -5525,7 +5561,8 @@ class App:
             elif kind == "gilt":                 # 组合任务：放到「组合任务」页，下载任务跑完后接着在那里运行
                 t, _ = self._add_gilt_task(params["start"], params["end"], list(params["sow"]), params["src_type"],
                                            params["trait"], params["growth"], params["ebv"],
-                                           account=params.get("account"))
+                                           account=params.get("account"), fmt=params.get("fmt"),
+                                           keep_raw=params.get("keep_raw", True))
                 if t not in combo_objs:
                     combo_objs.append(t)
                 continue
@@ -5573,7 +5610,8 @@ class App:
                 tp = {"kind": "pedigree", "codes": list(t["codes"]), "farms": list(t["farms"]), "status": t["status"]}
             elif t["kind"] == "gilt":                # 来源场不记具体场：定时运行时按类型从场列表里取
                 tp = {"kind": "gilt", "sow": list(t["sow"]), "src_type": t["src_type"], "trait": t["trait"],
-                      "growth": t["growth"], "ebv": t["ebv"]}
+                      "growth": t["growth"], "ebv": t["ebv"], "fmt": t.get("fmt") or gilt_fmt(),
+                      "keep_raw": t.get("keep_raw", True)}
             else:
                 tp = {"kind": "sow", "farm": t["farm"], "stage": t["stage"]}
             tp["account"] = t.get("account") or ""           # 模板记住任务的账号，定时运行时按账号分批

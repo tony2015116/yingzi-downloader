@@ -50,7 +50,7 @@ def test_pipeline_offline(tmp_path):
     t = cg.make_task("2026-10-01", "2026-10-31", ["金沙一场"], ["古平后备场"], fmt="csv")
     from fpf.pipeline import export_data
     out = export_data(table, cg.out_path(t, str(tmp_path)), "csv")
-    assert os.path.basename(out) == "后备转母猪_生长_育种值_2026-10.csv" and os.path.isfile(out)
+    assert os.path.basename(out) == "转群_后备场至母猪场_生长_育种值_2026-10.csv" and os.path.isfile(out)
     out2 = export_data(table, cg.out_path(dict(t, fmt="rds"), str(tmp_path)), "rds")
     assert os.path.getsize(out2) > 0
 
@@ -80,7 +80,7 @@ def test_download_task_orchestration(tmp_path, monkeypatch):
     assert res["total"] == 1 and res["stats"] == {"生长": 1, "育种值": 1}
     assert os.path.isfile(res["path"])
     tr_calls = [c for c in calls if c[0] == "tr"]
-    assert len(tr_calls) == 1 and tr_calls[0][1]["转入场"] == "金沙二场"      # 只看转入；金沙一场已下完跳过
+    assert len(tr_calls) == 1 and "转入场" not in tr_calls[0][1] and "转出场" not in tr_calls[0][1]   # 都不限
     assert ("gn", ["DDLY26001"]) in calls and ("ev", ["DDLY26001"]) in calls
 
 
@@ -91,7 +91,7 @@ def test_schedule_gilt():
     sp._expand_one({"kind": "gilt", "sow": ["金沙一场"], "src_type": "后备场", "growth": True, "ebv": False},
                    datetime.date(2026, 10, 1), datetime.date(2026, 12, 31), out)
     assert [o[1]["start"] for o in out] == ["2026-10-01", "2026-11-01", "2026-12-01"]
-    assert "后备转母猪" in sp.template_desc({"kind": "gilt", "sow": ["a"], "growth": True, "ebv": True})
+    assert "转群个体性能" in sp.template_desc({"kind": "gilt", "sow": ["a"], "growth": True, "ebv": True})
 
 
 def test_step_events_on_failure(tmp_path, monkeypatch):
@@ -113,3 +113,25 @@ def test_step_events_on_failure(tmp_path, monkeypatch):
     assert ev_[0] == ("", "reset", None)
     assert ("tr:金沙一场", "ok", "5 张单") in ev_ and ("sel", "ok", "1 头") in ev_
     assert ev_[-1][:2] == ("growth", "fail")
+
+
+def test_xlsx_and_raw(tmp_path):
+    import openpyxl as ox
+    t = cg.make_task("2026-10-01", "2026-10-31", ["公猪站A"], ["古平后备场"], fmt="xlsx", dest="公猪站")
+    df = pd.DataFrame({"国标编码": ["DDLY26001"], "生长_达100kg日龄": [158]})
+    out = cg.export_table(df, cg.out_path(t, str(tmp_path)), "xlsx")
+    assert os.path.basename(out) == "转群_后备场至公猪站_生长_育种值_2026-10.xlsx"
+    assert ox.load_workbook(out)["明细"]["A2"].value == "DDLY26001"
+    src = tmp_path / "g.xlsx"
+    src.write_bytes(b"x")
+    folder, n = cg.copy_raw(t, [(str(src), None), (str(src), "转移明细_公猪站A_2026-10.xlsx"), (None, "x")],
+                            base=str(tmp_path))
+    assert n == 2 and sorted(os.listdir(folder)) == ["g.xlsx", "转移明细_公猪站A_2026-10.xlsx"]
+    assert folder.endswith(os.path.join("原始数据", "2026-10"))
+
+
+def test_select_source_filters_dest():
+    df = pd.DataFrame({"转出场": ["古平后备场", "金沙一场", "古平后备场"], "转入场": ["金沙一场", "外部客户", "龙马一场"],
+                       "国标编码": ["DDLY26001", "DDLY26002", "DDLY26003"]})
+    out = cg.select_source(df, ["古平后备场"], ["金沙一场"])
+    assert list(out["国标编码"]) == ["DDLY26001"]                 # 查询场自己转出的、转到别的场的都去掉
