@@ -174,7 +174,12 @@ def _template_desc(t):
     if t["kind"] == "report":
         return f"母猪综合查询 · {t.get('org') or '当前公司'} · {t['field']}"
     if t["kind"] == "transfer":
-        return f"猪只转移 · {t['farm']}" + ("（按月拆分）" if t.get("split") else "")
+        io = []
+        if t.get("out"):
+            io.append(f"转出场 {t['out']}")
+        if t.get("inn"):
+            io.append(f"转入场 {t['inn']}")
+        return f"猪只转移 · {t['farm']}" + "".join(f" · {x}" for x in io) + ("（按月拆分）" if t.get("split") else "")
     if t["kind"] == "genetic":
         n = len(t.get("codes") or [])
         return (f"遗传性状查询 · {t.get('trait') or '生长性状'} · {t.get('farm') or '全部场'}"
@@ -211,7 +216,8 @@ def _expand_one(t, a, b, out):
                                    "start": x.isoformat(), "end": y.isoformat()}))
     elif t["kind"] == "transfer":
         for x, y in (split_months(a, b) if t.get("split") else [(a, b)]):
-            out.append(("transfer", {"farm": t["farm"], "start": x.isoformat(), "end": y.isoformat()}))
+            out.append(("transfer", {"farm": t["farm"], "start": x.isoformat(), "end": y.isoformat(),
+                                     **{k: t[k] for k in ("out", "inn") if t.get(k)}}))
     elif t["kind"] == "sow":
         out.append(("sow", {"farm": t["farm"], "stage": t["stage"]}))
     elif t["kind"] == "ebv":

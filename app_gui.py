@@ -63,6 +63,7 @@ APP_TITLE = "FPF数据助手"
 KINDS = {"report": (rp.TITLE, rp), "transfer": (tr.TITLE, tr), "sow": (sw.TITLE, sw), "genetic": (gn.TITLE, gn),
          "ebv": (ev.TITLE, ev), "pedigree": (pd.TITLE, pd)}
 KIND_ORDER = ["report", "transfer", "sow", "genetic", "ebv", "pedigree"]
+IO_ANY = "不限"
 ACCT_AUTO = "按场自动选"              # 页签上「账号」的默认选项
 ALL_FARMS = "（场列表中全部场）"
 LIST_REPORT = rp.TITLE             # 母猪综合查询的公司 / 场列表
@@ -2032,7 +2033,7 @@ class App:
         f.columnconfigure(1, weight=1)
         lp = {"sticky": "w", "padx": (0, 10), "pady": 3}
 
-        ttk.Label(f, text="所在场").grid(row=0, column=0, **lp)
+        ttk.Label(f, text="查询场").grid(row=0, column=0, **lp)
         row = ttk.Frame(f)
         row.grid(row=0, column=1, sticky="ew")
         row.columnconfigure(0, weight=1)
@@ -2048,9 +2049,36 @@ class App:
         self.t_info.grid(row=0, column=2, padx=(8, 0))
         self.lock_widgets.append(b)
 
-        ttk.Label(f, text="转移年月").grid(row=1, column=0, **lp)
+        # 转出场 / 转入场：默认都不限 = 查询场的全部转入和转出；（查询场）= 和每个任务的查询场一样
+        ttk.Label(f, text="转出 / 转入").grid(row=1, column=0, **lp)
         row = ttk.Frame(f)
         row.grid(row=1, column=1, sticky="w")
+        self.t_out, self.t_in = tk.StringVar(value=IO_ANY), tk.StringVar(value=IO_ANY)
+        self.t_io_boxes = []
+        for txt, v in (("转出场", self.t_out), ("转入场", self.t_in)):
+            ttk.Label(row, text=txt).pack(side="left", padx=(0 if txt == "转出场" else 16, 6))
+            cb = ttk.Combobox(row, textvariable=v, width=14, height=25)
+            cb.configure(postcommand=lambda cb=cb: cb.configure(values=self._io_choices()))
+            cb.pack(side="left")
+            self.t_io_boxes.append(cb)
+            self.lock_widgets.append(cb)
+        self.t_io_chips = {}
+        for i, (txt, o, n) in enumerate((("全部", IO_ANY, IO_ANY), ("只看转出", tr.QUERY_FARM, IO_ANY),
+                                         ("只看转入", IO_ANY, tr.QUERY_FARM))):
+            b = ttk.Button(row, text=txt, style="Chip.TButton",
+                           command=lambda o=o, n=n: (self.t_out.set(o), self.t_in.set(n)))
+            b.pack(side="left", padx=(12 if i == 0 else 6, 0))
+            self.t_io_chips[(o, n)] = b
+            self.lock_widgets.append(b)
+        self.t_io_hint = ttk.Label(row, text="", style="Hint.TLabel")
+        self.t_io_hint.pack(side="left", padx=(12, 0))
+        for v in (self.t_out, self.t_in, self.t_farm):
+            v.trace_add("write", lambda *a: self._show_io())
+        self._show_io()
+
+        ttk.Label(f, text="转移年月").grid(row=2, column=0, **lp)
+        row = ttk.Frame(f)
+        row.grid(row=2, column=1, sticky="w")
 
         def ym(y, m):
             yv, mv = tk.StringVar(value=str(y)), tk.StringVar(value=f"{m}月")
@@ -2068,9 +2096,9 @@ class App:
         for v in (self.y1, self.m1, self.y2, self.m2):
             v.trace_add("write", lambda *a: self._show_range())
 
-        ttk.Label(f, text="快捷").grid(row=2, column=0, **lp)
+        ttk.Label(f, text="快捷").grid(row=3, column=0, **lp)
         row = ttk.Frame(f)
-        row.grid(row=2, column=1, sticky="w")
+        row.grid(row=3, column=1, sticky="w")
         for txt, fn in [("本月", self._t_this_month), ("上月", self._t_last_month), ("近3个月", self._t_3m),
                         ("本年至今", self._t_ytd), ("去年全年", self._t_last_year)]:
             ttk.Button(row, text=txt, style="Chip.TButton", command=fn).pack(side="left", padx=(0, 6))
@@ -2084,7 +2112,7 @@ class App:
         ttk.Label(row, text="（按起始年份；未过完的季度不可选）", style="Hint.TLabel").pack(side="left", padx=(2, 0))
 
         row = ttk.Frame(f)
-        row.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        row.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         self.split_var = tk.BooleanVar(value=bool(self.settings.get("split_month", True)))
         ttk.Checkbutton(row, text="按月拆分（每个月一个任务、一个文件夹；数据多时更稳）",
                         variable=self.split_var).pack(side="left")
@@ -2097,6 +2125,31 @@ class App:
         self._after_check(row, "transfer")
         self.lock_widgets.append(b)
         self._show_range()
+
+    def _io_choices(self):
+        return [IO_ANY, tr.QUERY_FARM] + [f["name"] for f in self.farms]
+
+    def _io_values(self):
+        """界面上的转出场、转入场（不限 → ""）。"""
+        return tuple("" if v.get().strip() in tr.ALL_VALUES else v.get().strip() for v in (self.t_out, self.t_in))
+
+    def _show_io(self):
+        out, inn = self._io_values()
+        key = (out or IO_ANY, inn or IO_ANY)
+        for k, b in getattr(self, "t_io_chips", {}).items():
+            b.configure(style="ChipOn.TButton" if k == key else "Chip.TButton")
+        if not out and not inn:
+            text = "不限 = 查询场的全部转入和转出"
+        elif out == inn:
+            text = "转出场和转入场不能相同"
+        else:
+            farms = self._parse_farms(self.t_farm.get(), LIST_TRANSFER) if hasattr(self, "t_farm") else []
+            fm = farms[0] if len(farms) == 1 else "查询场"
+            text = f"例：{fm} → " + (tr.inout_tag(fm, out, inn) if fm != "查询场" else
+                                     tr.inout_tag("查询场", out.replace(tr.QUERY_FARM, "查询场"),
+                                                  inn.replace(tr.QUERY_FARM, "查询场")))
+        if hasattr(self, "t_io_hint"):
+            self.t_io_hint.configure(text=text)
 
     def _ym(self):
         try:
@@ -2180,8 +2233,17 @@ class App:
             return
         farms = self._parse_farms(self.t_farm.get(), LIST_TRANSFER)
         if not farms:
-            messagebox.showwarning("提示", "请点「所在场」勾选场（场列表在「设置 › 场列表」里编辑）")
+            messagebox.showwarning("提示", "请点「查询场」勾选场（场列表在「设置 › 场列表」里编辑）")
             return
+        out, inn = self._io_values()
+        if out and inn and (out == inn or any(tr.resolve_inout(fm, out) == tr.resolve_inout(fm, inn)
+                                              for fm in farms)):
+            messagebox.showwarning("提示", "转出场和转入场不能是同一个场")
+            return
+        if out and inn and not any(fm in (tr.resolve_inout(fm, out), tr.resolve_inout(fm, inn)) for fm in farms):
+            if not messagebox.askyesno("确认", "转出场和转入场都不是查询场：平台只会查到查询场的单据，"
+                                              "可能查不到数据。仍然添加吗？"):
+                return
         ranges = month_ranges(y1, m1, y2, m2, bool(self.split_var.get()))
         total = len(farms) * len(ranges)
         if total > 60 and not messagebox.askyesno("确认", f"将生成 {total} 个任务，确定添加吗？"):
@@ -2191,7 +2253,7 @@ class App:
         added = dup = skipped = 0
         for fm in farms:
             for a, b in ranges:
-                r = self._add_transfer_task(fm, a, b, force)
+                r = self._add_transfer_task(fm, a, b, force, out=out, inn=inn)
                 if r == "skip":
                     skipped += 1
                 elif r:
@@ -2205,17 +2267,22 @@ class App:
         if force:
             self.t_force.set(False)
 
-    def _add_transfer_task(self, fm, a, b, force=False, account=None):
-        """添加一个猪只转移任务。返回 True / False（已在列表）/ "skip"（以前已完整下完的整月）。"""
-        t, new = self._add("transfer", f"{fm}  {a} ~ {b}", account=account or self._acct_for("transfer", LIST_TRANSFER, fm),
-                           farm=fm, start=a.isoformat(), end=b.isoformat())
+    def _add_transfer_task(self, fm, a, b, force=False, account=None, out="", inn=""):
+        """添加一个猪只转移任务。返回 True / False（已在列表）/ "skip"（以前已完整下完的整月）。
+        out / inn：转出场、转入场（"" = 不限；「（查询场）」= 就是 fm）。"""
+        out, inn = tr.resolve_inout(fm, out), tr.resolve_inout(fm, inn)
+        tag = tr.inout_tag(fm, out, inn)
+        io = {k: v for k, v in (("out", out), ("inn", inn)) if v}   # 不限时不放进任务参数（和旧任务一致）
+        t, new = self._add("transfer", f"{fm}{' · ' + tag if tag else ''}  {a} ~ {b}",
+                           account=account or self._acct_for("transfer", LIST_TRANSFER, fm),
+                           farm=fm, start=a.isoformat(), end=b.isoformat(), **io)
         if not new and not (force and t["state"] == "skip"):
             return False
         info = None
         if not force:
             tr.CONFIG["DOWNLOAD_DIR"] = self._kind_dir(self.dir_var.get().strip() or default_root(), "transfer")
             self._apply_folder_config()
-            info = tr.skip_info(tr.make_group(fm, a.isoformat(), b.isoformat()))
+            info = tr.skip_info(tr.make_group(fm, a.isoformat(), b.isoformat(), out, inn))
         if info:
             path, n = info
             t.update(state="skip", path=path, n=None, count="" if n is None else f"{n:,}",
@@ -3688,7 +3755,7 @@ class App:
         tabs = [self.nb.nametowidget(t) for t in self.nb.tabs()]
         one = lambda key, var: (lambda: [(key, fm) for fm in self._parse_farms(var.get(), key)])
         self._acct_row(tabs[0], 1, "report", one(LIST_REPORT, self.r_org))
-        self._acct_row(tabs[1], 1, "transfer", one(LIST_TRANSFER, self.t_farm))
+        self._acct_row(tabs[1], 2, "transfer", one(LIST_TRANSFER, self.t_farm))
 
         def sow_farms():
             return [(st, fm) for st in sw.STAGE_NAMES if self.stage_vars[st].get()
@@ -4286,7 +4353,7 @@ class App:
         if t["kind"] == "report":
             return rp.make_group(t["field"], t["start"], t["end"], t.get("org", ""))
         if t["kind"] == "transfer":
-            return tr.make_group(t["farm"], t["start"], t["end"])
+            return tr.make_group(t["farm"], t["start"], t["end"], t.get("out", ""), t.get("inn", ""))
         if t["kind"] == "genetic":
             return gn.make_task(t["farm"], t["start"], t["end"], list(t["codes"]), t["trait"])
         if t["kind"] == "ebv":
@@ -4694,10 +4761,12 @@ class App:
             elif kind == "transfer":
                 if self._add_transfer_task(params["farm"], datetime.date.fromisoformat(params["start"]),
                                            datetime.date.fromisoformat(params["end"]),
-                                           account=params.get("account")) == "skip":
+                                           account=params.get("account"), out=params.get("out", ""),
+                                           inn=params.get("inn", "")) == "skip":
                     n_skip += 1
                     continue
-                desc = f"{params['farm']}  {params['start']} ~ {params['end']}"
+                tag = tr.inout_tag(params["farm"], params.get("out", ""), params.get("inn", ""))
+                desc = f"{params['farm']}{' · ' + tag if tag else ''}  {params['start']} ~ {params['end']}"
             elif kind == "genetic":
                 desc = gn.task_name(gn.make_task(params["farm"], params["start"], params["end"],
                                                  params["codes"], params["trait"]))
@@ -4727,7 +4796,8 @@ class App:
             if t["kind"] == "report":
                 tp = {"kind": "report", "org": t.get("org", ""), "field": t["field"]}
             elif t["kind"] == "transfer":
-                tp = {"kind": "transfer", "farm": t["farm"], "split": bool(self.split_var.get())}
+                tp = {"kind": "transfer", "farm": t["farm"], "split": bool(self.split_var.get()),
+                      **{k: t[k] for k in ("out", "inn") if t.get(k)}}
             elif t["kind"] == "genetic":
                 tp = {"kind": "genetic", "trait": t["trait"], "farm": t["farm"], "codes": list(t["codes"]),
                       "dated": bool(t["start"]), "split": bool(self.g_split.get())}

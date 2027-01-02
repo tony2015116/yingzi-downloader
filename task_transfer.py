@@ -77,9 +77,47 @@ def normalize_filters(filters):
     return {FIELD_ALIASES.get(k, k): v for k, v in (filters or {}).items()}
 
 
-def make_group(farm, start, end):
-    return {"name": f"{farm}_{period_tag(start, end)}",
-            "filters": {FARM_FIELD: farm, "起始转移时间": start, "截止转移时间": end}}
+QUERY_FARM = "（查询场）"       # 转出场 / 转入场选它 = 和这个任务的查询场（所在场）一样
+
+
+def resolve_inout(farm, value):
+    """转出场 / 转入场的值：不限 → ""；（查询场）→ 查询场本身。"""
+    v = str(value or "").strip()
+    if v in ALL_VALUES:
+        return ""
+    return farm if v == QUERY_FARM else v
+
+
+def inout_tag(farm, out="", inn=""):
+    """转出场 / 转入场条件的简短说明，用在任务名、文件夹名里；都不限时是 ""。"""
+    out, inn = resolve_inout(farm, out), resolve_inout(farm, inn)
+    if not out and not inn:
+        return ""
+    if out == farm and not inn:
+        return "只看转出"
+    if inn == farm and not out:
+        return "只看转入"
+    if out == farm:
+        return f"转出至{inn}"
+    if inn == farm:
+        return f"从{out}转入"
+    return "_".join(x for x in (out and f"转出场{out}", inn and f"转入场{inn}") if x)
+
+
+def make_group(farm, start, end, out="", inn=""):
+    out, inn = resolve_inout(farm, out), resolve_inout(farm, inn)
+    tag = inout_tag(farm, out, inn)
+    f = {FARM_FIELD: farm, "起始转移时间": start, "截止转移时间": end}
+    if out:
+        f["转出场"] = out
+    if inn:
+        f["转入场"] = inn
+    return {"name": f"{farm}{'_' + tag if tag else ''}_{period_tag(start, end)}", "filters": f}
+
+
+def _folder_name(farm, filters, period):
+    tag = inout_tag(farm, filters.get("转出场", ""), filters.get("转入场", ""))
+    return sanitize(f"{TITLE}_{farm}{'_' + tag if tag else ''}_{period}")
 
 
 # =====================================================================
@@ -1396,7 +1434,7 @@ def task_folder(group):
         return None
     start, end = f["起始转移时间"], f["截止转移时间"]
     base = core.period_folder(CONFIG["DOWNLOAD_DIR"], norm_datetime(start)[:10], norm_datetime(end, True)[:10])
-    return os.path.join(base, sanitize(f"{TITLE}_{farm}_{period_tag(start, end)}"))
+    return os.path.join(base, _folder_name(farm, f, period_tag(start, end)))
 
 
 def skip_info(group, today=None):
@@ -1801,7 +1839,7 @@ def download_one_group(driver, group):
     base = core.period_folder(CONFIG["DOWNLOAD_DIR"], norm_datetime(filters["起始转移时间"])[:10],
                               norm_datetime(filters["截止转移时间"], True)[:10]) \
         if all(filters.get(f) for f in TIME_FIELDS) else CONFIG["DOWNLOAD_DIR"]
-    folder = os.path.join(base, sanitize(f"{TITLE}_{farm}_{period}"))
+    folder = os.path.join(base, _folder_name(farm, filters, period))
 
     net_hook(driver)
     net_reset(driver)
