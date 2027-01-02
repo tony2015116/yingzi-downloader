@@ -102,7 +102,7 @@ def run(out):
         root.update()
         title = root.title()
         icon = app_gui.set_icon(root)
-        app.main_nb.select(1)                    # 打开「数据处理」页（加载 fpf 界面）
+        app.main_nb.select(app.proc_frame)       # 打开「数据处理」页（加载 fpf 界面）；按页面对象选，不按序号
         app._on_main_tab()
         for _ in range(50):
             root.update()
