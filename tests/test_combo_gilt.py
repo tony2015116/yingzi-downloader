@@ -80,7 +80,7 @@ def test_download_task_orchestration(tmp_path, monkeypatch):
     assert res["total"] == 1 and res["stats"] == {"生长": 1, "育种值": 1}
     assert os.path.isfile(res["path"])
     tr_calls = [c for c in calls if c[0] == "tr"]
-    assert len(tr_calls) == 1 and tr_calls[0][1]["转入场"] == "金沙二场"      # 只看转入；金沙一场已下完跳过
+    assert len(tr_calls) == 1 and "转入场" not in tr_calls[0][1] and "转出场" not in tr_calls[0][1]   # 都不限
     assert ("gn", ["DDLY26001"]) in calls and ("ev", ["DDLY26001"]) in calls
 
 
@@ -128,3 +128,10 @@ def test_xlsx_and_raw(tmp_path):
                             base=str(tmp_path))
     assert n == 2 and sorted(os.listdir(folder)) == ["g.xlsx", "转移明细_公猪站A_2026-10.xlsx"]
     assert folder.endswith(os.path.join("原始数据", "2026-10"))
+
+
+def test_select_source_filters_dest():
+    df = pd.DataFrame({"转出场": ["古平后备场", "金沙一场", "古平后备场"], "转入场": ["金沙一场", "外部客户", "龙马一场"],
+                       "国标编码": ["DDLY26001", "DDLY26002", "DDLY26003"]})
+    out = cg.select_source(df, ["古平后备场"], ["金沙一场"])
+    assert list(out["国标编码"]) == ["DDLY26001"]                 # 查询场自己转出的、转到别的场的都去掉

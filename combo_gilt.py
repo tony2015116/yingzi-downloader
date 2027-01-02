@@ -4,9 +4,10 @@
 （转出场按类型选，如后备场；转入场勾选，可以是母猪场、公猪站等）
 ================================================================
 一个任务 = 一个月：
-  ① 猪只转移：每个母猪场「只看转入」（查询场 = 该场，转入场 = 查询场）下载这个月的转移单
-     （以前完整下载过的整月直接用已有的文件夹，不重复下载）
-  ② 读各场转移单的「汇总_转移记录与档案明细.xlsx › 档案明细」，只留转出场属于来源场（默认后备场）的个体
+  ① 猪只转移：每个转入场作为查询场，转出场、转入场都不限（和「数据下载」页猪只转移默认条件一样，
+     共用同一个文件夹）下载这个月的转移单；以前完整下载过的整月直接用已有的文件夹，不重复下载
+  ② 读各场转移单的「汇总_转移记录与档案明细.xlsx › 档案明细」，只留转入场是所选转入场、
+     转出场属于来源场（默认后备场）的个体
   ③ 用这些个体的国标编码查「遗传性状查询」（默认生长性状，不限场、不限日期）和「育种值查询」
   ④ 以转移明细为主表，按国标编码左连接生长性能（列名加「生长_」）和育种值（加「育种值_」）；
      同一个体有多条生长记录时取结测日期最新的一条，育种值取最新下载的一条
@@ -64,7 +65,7 @@ EXTS = {"rds": ".rds", "csv": ".csv", "xlsx": ".xlsx"}   # 不导入 pandas，�
 
 def steps(task):
     """一个任务拆成的步骤：[(键, 显示名), ...]。界面按这个画子行，下载时按键报告进度。"""
-    out = [(f"tr:{f}", f"① 转入单 · {f}") for f in task["sow_farms"]]
+    out = [(f"tr:{f}", f"① 转移单 · {f}") for f in task["sow_farms"]]
     out.append(("sel", f"② 筛选来自{task.get('src_type') or '来源场'}的个体"))
     if task.get("growth"):
         out.append(("growth", f"③ 生长性能（{task.get('trait') or gn.DEFAULT_TRAIT}）"))
@@ -176,13 +177,20 @@ def _key(s):
     return s.astype("string").str.strip().str.upper()
 
 
-def select_source(detail, src_farms):
-    """只留转出场属于来源场（如后备场）的个体。"""
+def select_source(detail, src_farms, dest_farms=None):
+    """只留转出场属于来源场（如后备场）、转入场属于所选转入场的个体。
+    转移单按「转出场、转入场都不限」下载，查询场自己转出的单据也在里面，靠转入场这一条去掉。"""
     c = _col(detail, "所属转出场", "转出场")
     if c is None:
         raise RuntimeError("转移明细里没有「转出场」列，无法判断是不是从后备场转来的")
     src = {str(x).strip() for x in src_farms}
-    return detail[detail[c].astype("string").str.strip().isin(src)].reset_index(drop=True)
+    keep = detail[c].astype("string").str.strip().isin(src)
+    if dest_farms:
+        d = _col(detail, "所属转入场", "转入场")
+        if d is None:
+            raise RuntimeError("转移明细里没有「转入场」列")
+        keep &= detail[d].astype("string").str.strip().isin({str(x).strip() for x in dest_farms})
+    return detail[keep.fillna(False)].reset_index(drop=True)
 
 
 def _latest(df, idc):
@@ -271,14 +279,14 @@ def download_task(driver, task):
 
 
 def _run(driver, task, begin, done, pd, export_data):
-    # ① 转移单：各母猪场只看转入
+    # ① 转移单：各转入场作为查询场，转出场、转入场都不限（和数据下载页默认条件一样，共用文件夹）
     details, on_tr = [], True              # 任务开始时已在猪只转移页面（见 _goto）
     raw = []                               # 要复制到「原始数据」的文件
     for farm in task["sow_farms"]:
         core.check_stop()
         key = f"tr:{farm}"
         begin(key)
-        g = tr.make_group(farm, task["start"], task["end"], "", tr.QUERY_FARM)
+        g = tr.make_group(farm, task["start"], task["end"])
         info = tr.skip_info(g)
         if info:
             folder, n = info
@@ -288,12 +296,12 @@ def _run(driver, task, begin, done, pd, export_data):
             if not on_tr:
                 _enter(driver, tr.ADAPTER)
                 on_tr = True
-            log(f"① {farm}：下载 {task['month']} 的转入单")
+            log(f"① {farm}：下载 {task['month']} 的转移单（转出场、转入场不限）")
             res = tr.download_one_group(driver, g)
             folder = res.get("path") if res else None
             if not folder:
-                log(f"① {farm}：这个月没有转入单")
-                done(key, count="0 张单", note="这个月没有转入单")
+                log(f"① {farm}：这个月没有转移单")
+                done(key, count="0 张单", note="这个月没有转移单")
                 continue
             count = f"{res.get('total', '')} 张单" if res.get("total") is not None else ""
             note = core.rel_to(folder, os.path.dirname(tr.CONFIG["DOWNLOAD_DIR"]))
@@ -310,7 +318,7 @@ def _run(driver, task, begin, done, pd, export_data):
         return None
     detail = pd.concat(details, ignore_index=True, sort=False)
     # ② 只留从来源场（后备场）转来的个体
-    detail = select_source(detail, task["src_farms"])
+    detail = select_source(detail, task["src_farms"], task["sow_farms"])
     src_name = task.get("src_type") or "来源场"
     if not len(detail):
         log(f"② 本月没有从{src_name}转入的个体")
