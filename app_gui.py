@@ -1328,6 +1328,7 @@ class App:
         outer = ttk.Frame(self.main_nb, style="Window.TFrame", padding=(10, 10, 10, 10))
         self.main_nb.add(outer, text="数据下载")
         self.combo_frame = ttk.Frame(self.main_nb, style="Window.TFrame", padding=(10, 10, 10, 10))
+        self.combo_frame.grid_propagate(False)     # 组合任务页内容多：不让它撑大窗口（窗口默认大小由数据下载页决定）
         self.main_nb.add(self.combo_frame, text="组合任务")
         self.proc_frame = ttk.Frame(self.main_nb, padding=(10, 10, 10, 6))
         self.main_nb.add(self.proc_frame, text="数据处理")
@@ -2444,9 +2445,16 @@ class App:
         tv.configure(yscrollcommand=sb.set)
         tv.bind("<Double-1>", self._combo_open)
         self.cg_tree = tv
-        ttk.Label(lg, text="运行日志", style="Section.TLabel").pack(side="left")
+        # 运行日志：和「数据下载」页一样，平时收成一行（只显示最新一条），点「运行日志 ▸」展开全部
+        self.cg_log_toggle = ttk.Label(lg, text="运行日志 ▸", style="Section.TLabel", cursor="hand2")
+        self.cg_log_toggle.pack(side="left")
         ttk.Button(lg, text="打开日志文件", style="Link.TButton", command=lambda: _open_path(LOG_PATH)).pack(side="right")
         ttk.Button(lg, text="清空", style="Link.TButton", command=self._combo_log_clear).pack(side="right", padx=(0, 8))
+        self.cg_log_last = ttk.Label(lg, text="", style="Hint.TLabel", cursor="hand2", width=1)
+        self.cg_log_last.pack(side="left", padx=(12, 8), fill="x", expand=True)
+        for w in (self.cg_log_toggle, self.cg_log_last):
+            w.bind("<Button-1>", lambda e: self._combo_log_toggle())
+        self.cg_log_box = box
         box.columnconfigure(0, weight=1)
         self.cg_log = tk.Text(box, height=5, state="disabled", wrap="word", relief="flat", borderwidth=0,
                               background=self.log_text.cget("background"), foreground=self.log_text.cget("foreground"),
@@ -2461,6 +2469,8 @@ class App:
         lsb = ttk.Scrollbar(box, orient="vertical", command=self.cg_log.yview)
         lsb.grid(row=0, column=1, sticky="ns")
         self.cg_log.configure(yscrollcommand=lsb.set)
+        self.cg_log_pack = box.pack_info()
+        box.pack_forget()                                # 默认收起
         self.cg_prog = ttk.Progressbar(bot, maximum=1, value=0, length=self.px(240))
         self.cg_prog.pack(side="left")
         self.cg_status = ttk.Label(bot, text="还没有任务：在上面选好条件，点「＋ 添加任务」")
@@ -2568,6 +2578,8 @@ class App:
             tag = ("ok",)
         elif line.startswith("----") or line.startswith("===="):
             tag = ("head",)
+        if hasattr(self, "cg_log_last"):
+            self.cg_log_last.configure(text=full + line)
         self.cg_log.configure(state="normal")
         self.cg_log.insert("end", full, ("time",))
         self.cg_log.insert("end", line + "\n", tag)
@@ -2576,7 +2588,20 @@ class App:
         self.cg_log.see("end")
         self.cg_log.configure(state="disabled")
 
+    def _combo_log_toggle(self):
+        if self.cg_log_box.winfo_manager():
+            self.cg_log_box.pack_forget()
+            self.cg_log_toggle.configure(text="运行日志 ▸")
+            self.cg_log_last.pack(side="left", padx=(12, 8), fill="x", expand=True)
+        else:
+            info = {k: v for k, v in self.cg_log_pack.items() if k != "in"}
+            self.cg_log_box.pack(**info, before=self.cg_log_toggle.master)
+            self.cg_log_toggle.configure(text="运行日志 ▾")
+            self.cg_log_last.pack_forget()
+            self.cg_log.see("end")
+
     def _combo_log_clear(self):
+        self.cg_log_last.configure(text="")
         self.cg_log.configure(state="normal")
         self.cg_log.delete("1.0", "end")
         self.cg_log.configure(state="disabled")
