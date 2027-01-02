@@ -38,6 +38,7 @@ import queue
 import tempfile
 import threading
 import datetime
+import glob
 import traceback
 import subprocess
 
@@ -51,6 +52,7 @@ import task_sowfile as sw
 import task_genetic as gn
 import task_ebv as ev
 import task_pedigree as pd
+import combo_gilt as cg
 
 try:
     import tkinter as tk
@@ -61,8 +63,9 @@ except Exception:
 
 APP_TITLE = "FPF数据助手"
 KINDS = {"report": (rp.TITLE, rp), "transfer": (tr.TITLE, tr), "sow": (sw.TITLE, sw), "genetic": (gn.TITLE, gn),
-         "ebv": (ev.TITLE, ev), "pedigree": (pd.TITLE, pd)}
-KIND_ORDER = ["report", "transfer", "sow", "genetic", "ebv", "pedigree"]
+         "ebv": (ev.TITLE, ev), "pedigree": (pd.TITLE, pd), "gilt": (cg.TITLE, cg)}
+KIND_ORDER = ["report", "transfer", "sow", "genetic", "ebv", "pedigree", "gilt"]
+DOWNLOAD_TABS = 6                  # 数据下载页的页签数（KIND_ORDER 前 6 个；组合任务在自己的导航页）
 IO_ANY = "不限"
 ACCT_AUTO = "按场自动选"              # 页签上「账号」的默认选项
 ALL_FARMS = "（场列表中全部场）"
@@ -366,6 +369,15 @@ def _valid_date(s):
         return datetime.datetime.strptime(s, "%Y-%m-%d").date()
     except ValueError:
         return None
+
+
+def gilt_fmt():
+    """组合任务「后备转母猪」的导出格式：跟「数据处理」页猪只转移的导出格式（.rds / .csv）。"""
+    try:
+        import app_fpf
+        return app_fpf.after_format("transfer")
+    except Exception:
+        return "rds"
 
 
 def month_last_day(y, m):
@@ -1278,7 +1290,7 @@ class App:
         seg = ttk.Frame(head, style="Seg.TFrame", padding=4)
         seg.pack(side="left", padx=(28, 0))
         self.seg_btns = []
-        for i, name in enumerate(("数据下载", "数据处理", "设置")):
+        for i, name in enumerate(("数据下载", "组合任务", "数据处理", "设置")):
             b = ttk.Button(seg, text=name, style="SegOn.TButton" if i == 0 else "Seg.TButton",
                            command=lambda i=i: self.main_nb.select(i), takefocus=False)
             b.pack(side="left", padx=1)
@@ -1316,6 +1328,8 @@ class App:
         self.main_nb.grid(row=2, column=0, sticky="nsew")
         outer = ttk.Frame(self.main_nb, style="Window.TFrame", padding=(10, 10, 10, 10))
         self.main_nb.add(outer, text="数据下载")
+        self.combo_frame = ttk.Frame(self.main_nb, style="Window.TFrame", padding=(10, 10, 10, 10))
+        self.main_nb.add(self.combo_frame, text="组合任务")
         self.proc_frame = ttk.Frame(self.main_nb, padding=(10, 10, 10, 6))
         self.main_nb.add(self.proc_frame, text="数据处理")
         self.settings_frame = ttk.Frame(self.main_nb, style="Window.TFrame")
@@ -1342,6 +1356,7 @@ class App:
         self._tab_ebv(self.nb)
         self._tab_pedigree(self.nb)
         self._add_acct_rows()
+        self._build_combo_page(self.combo_frame)
         try:
             self.nb.select(int(self.settings.get("tab", 0)))
         except Exception:
@@ -1423,10 +1438,11 @@ class App:
     def _on_main_tab(self, _e=None):
         self._sync_segments()
         try:
-            idx = self.main_nb.index("current")
+            cur = self.main_nb.select()
         except tk.TclError:
             return
-        if idx == 1 and self.proc is None and not getattr(self, "_proc_loading", False):
+        if cur == str(self.proc_frame) and self.proc is None \
+                and not getattr(self, "_proc_loading", False):
             self._proc_loading = True
             self._build_process_page()
 
@@ -2169,6 +2185,250 @@ class App:
                                                   inn.replace(tr.QUERY_FARM, "查询场")))
         if hasattr(self, "t_io_hint"):
             self.t_io_hint.configure(text=text)
+
+    # ---------------------------------------------------------------- 组合任务
+    COMBOS = [("gilt", "后备转母猪", "转移 + 生长性能 + 育种值")]
+
+    def _build_combo_page(self, page):
+        """「组合任务」页：左边列出组合任务（以后继续往 COMBOS 里加），右边是选中那一项的设置。"""
+        page.columnconfigure(1, weight=1)
+        page.rowconfigure(0, weight=1)
+        left = self._card(page)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        ttk.Label(left, text="组合任务", style="Section.TLabel").pack(anchor="w", padx=16, pady=(12, 6))
+        for key, title, sub in self.COMBOS:
+            fr = tk.Frame(left, bg=C["seg"], padx=14, pady=8)
+            fr.pack(fill="x", padx=10, pady=2)
+            tk.Label(fr, text=title, bg=C["seg"], fg=C["accent"], font=self.F(10, "bold"), anchor="w").pack(fill="x")
+            tk.Label(fr, text=sub, bg=C["seg"], fg=C["muted"], font=self.F(9), anchor="w").pack(fill="x")
+        fr = tk.Frame(left, bg=C["card"], padx=14, pady=8)
+        fr.pack(fill="x", padx=10, pady=2)
+        tk.Label(fr, text="＋ 更多组合任务", bg=C["card"], fg=C["muted"], font=self.F(10), anchor="w").pack(fill="x")
+        tk.Label(fr, text="以后陆续添加", bg=C["card"], fg=C["muted"], font=self.F(9), anchor="w").pack(fill="x")
+        ttk.Label(left, text="", width=26).pack()
+        right = self._card(page)
+        right.grid(row=0, column=1, sticky="nsew")
+        self._combo_gilt(right)
+
+    def _combo_gilt(self, card):
+        last = self.settings.get("gilt_last") or {}
+        today = clock.today()
+        ttk.Label(card, text="后备转母猪：转移 + 生长性能 + 育种值", style="Section.TLabel").pack(
+            anchor="w", padx=16, pady=(12, 2))
+        ttk.Label(card, text="每月从后备场转到母猪场的个体，查询生长性能和育种值，按国标编码合并成一张表导出",
+                  style="Hint.TLabel").pack(anchor="w", padx=16, pady=(0, 6))
+        f = ttk.Frame(card, padding=(16, 4, 16, 14))
+        f.pack(fill="both", expand=True)
+        f.columnconfigure(1, weight=1)
+        lp = {"sticky": "w", "padx": (0, 10), "pady": 3}
+
+        ttk.Label(f, text="转入的母猪场").grid(row=0, column=0, **lp)
+        row = ttk.Frame(f)
+        row.grid(row=0, column=1, sticky="ew", pady=3)
+        row.columnconfigure(0, weight=1)
+        sows = [x["name"] for x in self.farms if "母猪场" in x["types"]]
+        self.cg_farm = tk.StringVar(value=last.get("farm") or ("、".join(sows) if sows else ""))
+        self.cg_farm_cb = ttk.Combobox(row)
+        self.cg_farm_cb.configure(textvariable=self.cg_farm)
+        self.cg_farm_cb.grid(row=0, column=0, sticky="ew")
+        self._make_picker(self.cg_farm_cb, self.cg_farm, LIST_TRANSFER)
+        b = ttk.Button(row, text="场列表设置 ›", style="Link.TButton", command=self._goto_farm_settings)
+        b.grid(row=0, column=1, padx=(8, 0))
+        self.cg_info = ttk.Label(row, text="", style="Hint.TLabel", width=12)
+        self.cg_info.grid(row=0, column=2, padx=(8, 0))
+        self.lock_widgets.append(b)
+
+        ttk.Label(f, text="来源").grid(row=1, column=0, **lp)
+        row = ttk.Frame(f)
+        row.grid(row=1, column=1, sticky="w", pady=3)
+        ttk.Label(row, text="转出场类型").pack(side="left", padx=(0, 6))
+        self.cg_src = tk.StringVar(value=last.get("src_type") or cg.DEFAULT_SRC_TYPE)
+        cb = ttk.Combobox(row, textvariable=self.cg_src, state="readonly", width=12)
+        cb.configure(postcommand=lambda: cb.configure(values=list(self.farm_types)))
+        cb.pack(side="left")
+        self.lock_widgets.append(cb)
+        self.cg_src_hint = ttk.Label(row, text="", style="Hint.TLabel")
+        self.cg_src_hint.pack(side="left", padx=(12, 0))
+
+        ttk.Label(f, text="转移年月").grid(row=2, column=0, **lp)
+        row = ttk.Frame(f)
+        row.grid(row=2, column=1, sticky="w", pady=3)
+        d = today.replace(day=1) - datetime.timedelta(days=1)          # 默认上个月
+
+        def ym(y, m):
+            yv, mv = tk.StringVar(value=str(y)), tk.StringVar(value=f"{m}月")
+            ttk.Spinbox(row, from_=2015, to=2100, width=6, textvariable=yv, justify="center").pack(side="left")
+            ttk.Label(row, text="年").pack(side="left", padx=(4, 6))
+            ttk.Combobox(row, textvariable=mv, values=MONTHS, state="readonly", width=6,
+                         justify="center").pack(side="left")
+            return yv, mv
+        self.cg_y1, self.cg_m1 = ym(last.get("y1") or d.year, last.get("m1") or d.month)
+        ttk.Label(row, text="至").pack(side="left", padx=12)
+        self.cg_y2, self.cg_m2 = ym(last.get("y2") or d.year, last.get("m2") or d.month)
+        ttk.Label(row, text="每月一个结果文件", style="Hint.TLabel").pack(side="left", padx=(16, 0))
+
+        ttk.Label(f, text="快捷").grid(row=3, column=0, **lp)
+        row = ttk.Frame(f)
+        row.grid(row=3, column=1, sticky="w", pady=3)
+
+        def set_ym(y1, m1, y2, m2):
+            self.cg_y1.set(str(y1)); self.cg_m1.set(f"{m1}月"); self.cg_y2.set(str(y2)); self.cg_m2.set(f"{m2}月")
+        t = today
+        lm = t.replace(day=1) - datetime.timedelta(days=1)
+        m3 = (lm.replace(day=1) - datetime.timedelta(days=1)).replace(day=1) - datetime.timedelta(days=1)
+        for txt, args in (("上月", (lm.year, lm.month, lm.year, lm.month)),
+                          ("近3个月", (m3.year, m3.month, lm.year, lm.month)),
+                          ("本年至今", (t.year, 1, t.year, t.month)),
+                          ("去年全年", (t.year - 1, 1, t.year - 1, 12))):
+            ttk.Button(row, text=txt, style="Chip.TButton", command=lambda a=args: set_ym(*a)).pack(
+                side="left", padx=(0, 6))
+        ttk.Label(row, text="（近3个月 = 最近 3 个整月）", style="Hint.TLabel").pack(side="left", padx=(4, 0))
+
+        ttk.Label(f, text="合并内容").grid(row=4, column=0, **lp)
+        row = ttk.Frame(f)
+        row.grid(row=4, column=1, sticky="w", pady=3)
+        self.cg_growth = tk.BooleanVar(value=last.get("growth", True))
+        self.cg_ebv = tk.BooleanVar(value=last.get("ebv", True))
+        traits = list(gn.TRAITS)
+        self.cg_trait = tk.StringVar(value=last.get("trait") if last.get("trait") in traits else gn.DEFAULT_TRAIT)
+        ttk.Checkbutton(row, text="生长性能", variable=self.cg_growth).pack(side="left")
+        ttk.Combobox(row, textvariable=self.cg_trait, values=traits, state="readonly", width=12).pack(
+            side="left", padx=(6, 0))
+        ttk.Checkbutton(row, text="育种值", variable=self.cg_ebv).pack(side="left", padx=(20, 0))
+        ttk.Label(row, text="按国标编码查询（超过 400 个自动分批）；同一个体取最新一条", style="Hint.TLabel").pack(
+            side="left", padx=(14, 0))
+
+        ttk.Label(f, text="输出").grid(row=5, column=0, **lp)
+        self.cg_out = ttk.Label(f, text="")
+        self.cg_out.grid(row=5, column=1, sticky="w", pady=3)
+
+        ttk.Separator(f).grid(row=6, column=0, columnspan=2, sticky="ew", pady=(8, 6))
+        ttk.Label(f, text="步骤", foreground=C["label"]).grid(row=7, column=0, sticky="nw", padx=(0, 10))
+        steps = ttk.Frame(f)
+        steps.grid(row=7, column=1, sticky="w")
+        for i, txt in enumerate(["下载母猪场转入单（猪只转移 · 只看转入；以前完整下载过的月份直接用）",
+                                 "筛出转出场属于来源类型的个体，取国标编码",
+                                 "按国标编码查生长性能、育种值（超过 400 个自动分批）",
+                                 "以转移明细为主表按国标编码合并，每月导出一个文件"]):
+            ttk.Label(steps, text=f"{'①②③④'[i]}  {txt}").pack(anchor="w", pady=1)
+        bot = ttk.Frame(f)
+        bot.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        ttk.Label(bot, text="添加后在「数据下载」页的任务列表里运行；加入定时下载：添加后在「设置 › 定时下载」里用当前任务列表生成模板",
+                  style="Hint.TLabel").pack(side="left")
+        b = ttk.Button(bot, text="＋ 添加到任务列表", style="Accent.TButton", command=self._add_gilt)
+        b.pack(side="right")
+        self.lock_widgets.append(b)
+
+        ttk.Separator(f).grid(row=9, column=0, columnspan=2, sticky="ew", pady=(12, 6))
+        ttk.Label(f, text="最近结果", foreground=C["label"]).grid(row=10, column=0, sticky="nw", padx=(0, 10))
+        self.cg_recent = ttk.Frame(f)
+        self.cg_recent.grid(row=10, column=1, sticky="w")
+        for v in (self.cg_y1, self.cg_m1, self.cg_y2, self.cg_m2, self.cg_growth, self.cg_ebv, self.cg_src,
+                  self.cg_farm):
+            v.trace_add("write", lambda *a: self._gilt_refresh())
+        self._gilt_refresh()
+
+    def _gilt_ym(self):
+        try:
+            y1, y2 = int(self.cg_y1.get()), int(self.cg_y2.get())
+            m1, m2 = MONTHS.index(self.cg_m1.get()) + 1, MONTHS.index(self.cg_m2.get()) + 1
+        except (ValueError, tk.TclError):
+            return None
+        if not (2000 <= y1 <= 2100 and 2000 <= y2 <= 2100) or (y1, m1) > (y2, m2):
+            return None
+        return y1, m1, y2, m2
+
+    def _gilt_src_farms(self, src_type=None):
+        t = (src_type or self.cg_src.get()).strip()
+        return [x["name"] for x in self.farms if t in x["types"]]
+
+    def _gilt_fmt(self):
+        return gilt_fmt()
+
+    def _gilt_refresh(self):
+        """来源场提示、已选场数、输出文件名、最近结果。"""
+        if not hasattr(self, "cg_out"):
+            return
+        src = self._gilt_src_farms()
+        self.cg_src_hint.configure(text=("当前包括：" + "、".join(src[:6]) + (" 等" if len(src) > 6 else "")
+                                         + "（按场列表的类型，新加的场自动包括）") if src
+                                   else f"场列表里还没有「{self.cg_src.get()}」类型的场：到「设置 › 场列表」设置类型")
+        n = len(self._parse_farms(self.cg_farm.get(), LIST_TRANSFER)) if self.cg_farm.get().strip() else 0
+        self.cg_info.configure(text=f"已选 {n} / {len(self.farms)}")
+        ym = self._gilt_ym()
+        t = cg.make_task("2000-01-01", "2000-01-31", [], [], growth=self.cg_growth.get(), ebv=self.cg_ebv.get(),
+                         fmt=self._gilt_fmt())
+        base = os.path.basename(cg.out_path(t, "x"))
+        if ym:
+            y1, m1, y2, m2 = ym
+            a, b = base.replace("2000-01", f"{y1}-{m1:02d}"), base.replace("2000-01", f"{y2}-{m2:02d}")
+            self.cg_out.configure(text=a if a == b else f"{a} … {b}（存到下载文件夹的「{cg.TITLE}」里）")
+        else:
+            self.cg_out.configure(text="请正确填写起止年月")
+        self._gilt_recent()
+
+    def _gilt_recent(self):
+        if not hasattr(self, "cg_recent"):
+            return
+        for w in self.cg_recent.winfo_children():
+            w.destroy()
+        root = self.dir_var.get().strip() or default_root()
+        folder = self._kind_dir(root, "gilt")
+        files = sorted(glob.glob(os.path.join(folder, f"{cg.TITLE}_*.*")), key=os.path.getmtime, reverse=True)[:5] \
+            if os.path.isdir(folder) else []
+        if not files:
+            ttk.Label(self.cg_recent, text="还没有结果", style="Hint.TLabel").pack(anchor="w")
+        for p in files:
+            r = ttk.Frame(self.cg_recent)
+            r.pack(anchor="w", pady=1)
+            ttk.Label(r, text=os.path.basename(p)).pack(side="left")
+            ttk.Label(r, text=datetime.datetime.fromtimestamp(os.path.getmtime(p)).strftime("%Y-%m-%d %H:%M"),
+                      style="Hint.TLabel").pack(side="left", padx=(12, 0))
+            ttk.Button(r, text="打开", style="Link.TButton", command=lambda p=p: _open_path(p)).pack(
+                side="left", padx=(8, 0))
+            ttk.Button(r, text="所在文件夹", style="Link.TButton",
+                       command=lambda p=p: _open_path(os.path.dirname(p))).pack(side="left", padx=(4, 0))
+
+    def _add_gilt(self):
+        if self.running:
+            return
+        ym = self._gilt_ym()
+        if not ym:
+            messagebox.showwarning("提示", "请正确填写起止年月（起始不能晚于截止）")
+            return
+        sows = self._parse_farms(self.cg_farm.get(), LIST_TRANSFER) if self.cg_farm.get().strip() else []
+        if not sows:
+            messagebox.showwarning("提示", "请点「转入的母猪场」勾选场")
+            return
+        src = self._gilt_src_farms()
+        if not src:
+            messagebox.showwarning("提示", f"场列表里没有「{self.cg_src.get()}」类型的场，无法判断个体是不是从那里转来的。"
+                                         "请到「设置 › 场列表」给场设置类型。")
+            return
+        if not (self.cg_growth.get() or self.cg_ebv.get()):
+            messagebox.showwarning("提示", "「生长性能」和「育种值」至少勾选一项")
+            return
+        added = dup = 0
+        for a, b in month_ranges(*ym, True):
+            r = self._add_gilt_task(a, b, sows, self.cg_src.get(), self.cg_trait.get(),
+                                    self.cg_growth.get(), self.cg_ebv.get())
+            added += bool(r)
+            dup += not r
+        self._after_add(added, dup)
+        self._save_settings()
+        if added:
+            self.main_nb.select(0)
+            self.status_var.set(self.status_var.get() + "（后备转母猪任务在任务列表最后）")
+
+    def _add_gilt_task(self, a, b, sows, src_type, trait, growth, ebv, account=None):
+        src = tuple(self._gilt_src_farms(src_type))
+        a = a if isinstance(a, str) else a.isoformat()
+        b = b if isinstance(b, str) else b.isoformat()
+        parts = "生长 + 育种值" if growth and ebv else "生长" if growth else "育种值"
+        desc = f"{a[:7]} · {parts}（{len(sows)} 个母猪场，来源：{src_type}）"
+        t, new = self._add("gilt", desc, account=account, start=a, end=b, sow=tuple(sows), src=src,
+                           src_type=src_type, trait=trait, growth=bool(growth), ebv=bool(ebv))
+        return new
 
     def _ym(self):
         try:
@@ -4007,6 +4267,9 @@ class App:
             "report_org": self.r_org.get().strip(),
             "report_last": {"start": self.r_start.get().strip(), "end": self.r_end.get().strip()},
             "split_month": bool(self.split_var.get()),
+            "gilt_last": ({"farm": self.cg_farm.get().strip(), "src_type": self.cg_src.get(),
+                           "trait": self.cg_trait.get(), "growth": bool(self.cg_growth.get()),
+                           "ebv": bool(self.cg_ebv.get())} if hasattr(self, "cg_farm") else {}),
             "transfer_last": {"farm": self.t_farm.get().strip(),
                               **({"y1": ym[0], "m1": ym[1], "y2": ym[2], "m2": ym[3]} if ym else {})},
             "sow_stages": [k for k, v in self.stage_vars.items() if v.get()],
@@ -4409,6 +4672,9 @@ class App:
             return ev.make_task(list(t["codes"]))
         if t["kind"] == "pedigree":
             return pd.make_task(list(t["codes"]), list(t["farms"]), t["status"])
+        if t["kind"] == "gilt":
+            return cg.make_task(t["start"], t["end"], t["sow"], t["src"], t["src_type"], t["trait"],
+                                t["growth"], t["ebv"], fmt=gilt_fmt())
         return {"farm": t["farm"], "stage": t["stage"]}
 
     def _start(self, only=None, auto=False):
@@ -4493,6 +4759,9 @@ class App:
                 offset += len(items)
                 # 只给本次要运行的功能指定目录；文件夹等真正保存文件时才创建，不再预先建好所有功能的文件夹
                 KINDS[kind][1].CONFIG["DOWNLOAD_DIR"] = self._kind_dir(root_dir, kind)
+                if kind == "gilt":              # 组合任务里还要用到这几个功能，各自存到自己的文件夹
+                    for k in ("transfer", "genetic", "ebv"):
+                        KINDS[k][1].CONFIG["DOWNLOAD_DIR"] = self._kind_dir(root_dir, k)
             batches.append((acct, pwd_, segs))
         run = ordered
 
@@ -4823,6 +5092,19 @@ class App:
                 desc = ev.task_name(ev.make_task(list(params["codes"])))
             elif kind == "pedigree":
                 desc = pd.task_name(pd.make_task(list(params["codes"]), list(params["farms"]), params["status"]))
+            elif kind == "gilt":
+                t = None
+                if self._add_gilt_task(params["start"], params["end"], list(params["sow"]), params["src_type"],
+                                       params["trait"], params["growth"], params["ebv"],
+                                       account=params.get("account")):
+                    t = self.tasks[-1]
+                else:
+                    src = tuple(self._gilt_src_farms(params["src_type"]))
+                    t = next((x for x in self.tasks if x["kind"] == "gilt" and x["start"] == params["start"]
+                              and x["sow"] == tuple(params["sow"]) and x["src"] == src), None)
+                if t is not None and t not in objs:
+                    objs.append(t)
+                continue
             else:
                 desc = f"{params['farm']} · {params['stage']}"
             params = dict(params)
@@ -4854,6 +5136,9 @@ class App:
                 tp = {"kind": "ebv", "codes": list(t["codes"])}
             elif t["kind"] == "pedigree":
                 tp = {"kind": "pedigree", "codes": list(t["codes"]), "farms": list(t["farms"]), "status": t["status"]}
+            elif t["kind"] == "gilt":                # 来源场不记具体场：定时运行时按类型从场列表里取
+                tp = {"kind": "gilt", "sow": list(t["sow"]), "src_type": t["src_type"], "trait": t["trait"],
+                      "growth": t["growth"], "ebv": t["ebv"]}
             else:
                 tp = {"kind": "sow", "farm": t["farm"], "stage": t["stage"]}
             tp["account"] = t.get("account") or ""           # 模板记住任务的账号，定时运行时按账号分批

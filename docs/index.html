@@ -17,7 +17,7 @@
 <nav class="top" aria-label="目录"><div class="wrap">
   <b class="brand"><img src="img/icon.png" alt="" width="28" height="28"><span>FPF数据助手</span></b>
   <div class="scroll">
-    <a href="#start">快速开始</a><a href="#install">安装与更新</a><a href="#pages">三个页签</a><a href="#downloads">六种下载</a><a href="#tidy">整理成 R 文件</a><a href="#process">数据处理</a><a href="#headers">表头变化</a><a href="#folders">文件夹</a><a href="#schedule">定时下载</a><a href="#cli">命令行</a><a href="#settings">设置</a><a href="#faq">常见问题</a>
+    <a href="#start">快速开始</a><a href="#install">安装与更新</a><a href="#pages">四个页面</a><a href="#combo">组合任务</a><a href="#downloads">六种下载</a><a href="#tidy">整理成 R 文件</a><a href="#process">数据处理</a><a href="#headers">表头变化</a><a href="#folders">文件夹</a><a href="#schedule">定时下载</a><a href="#cli">命令行</a><a href="#settings">设置</a><a href="#faq">常见问题</a>
   </div>
 </div></nav>
 
@@ -74,9 +74,10 @@
 </div></section>
 
 <section id="pages"><div class="wrap">
-  <h2>三个页签</h2>
+  <h2>四个页面</h2>
   <div class="tabs">
     <a href="#downloads"><b>数据下载</b><span>选功能、填条件、添加任务，一个任务列表一次跑完</span></a>
+    <a href="#combo"><b>组合任务</b><span>把几个下载串起来合并成一张表，如「后备转母猪」</span></a>
     <a href="#process"><b>数据处理</b><span>把下载的 xlsx 合并、清洗成 .rds，品种品系判定，列名对照</span></a>
     <a href="#settings-tab"><b>设置</b><span>账号、保存位置、运行方式、定时下载、检查更新</span></a>
   </div>
@@ -152,6 +153,17 @@
 
   <h3 style="margin-top:40px">接口加速</h3>
   <p>默认打开，可在设置页关掉。母猪综合查询和猪只转移的第一份照常在页面上导出并核对，之后直接调用平台的导出接口，同时导出多个文件，快几倍。拿到的就是平台导出的同一个文件，每个文件都核对表头和条数；任何一份出问题都自动改回页面导出。请求在浏览器页面里发出，登录凭据不离开页面、不写到磁盘。</p>
+</div></section>
+
+<section id="combo"><div class="wrap">
+  <h2>组合任务</h2>
+  <p>页头的“组合任务”页把几个下载串起来，合并成一张表。左边是组合任务列表，以后会继续增加。</p>
+  <ul>
+    <li><b>后备转母猪</b>：选转入的母猪场、来源场类型（默认“后备场”，按场列表的类型，新加的后备场自动包括）、转移年月、要合并的内容（生长性能可选性状、育种值）。</li>
+    <li>每个月一个任务：① 下载各母猪场的转入单（以前完整下载过的月份直接用）；② 筛出从来源场转来的个体；③ 用国标编码查生长性能和育种值（超过 400 个自动分批）；④ 以转移明细为主表按国标编码合并，导出 <code>后备转母猪\后备转母猪_生长_育种值_2026-10.rds</code>。</li>
+    <li>生长、育种值的列名分别加“生长_”“育种值_”；同一个体有多条生长记录时取结测日期最新的一条，育种值取最新下载的一条；没查到的个体保留，相应列为空。</li>
+    <li>添加后在“数据下载”页的任务列表里运行；用当前任务列表生成定时下载模板，就能每月自动跑上个月。</li>
+  </ul>
 </div></section>
 
 <section id="tidy"><div class="wrap">
