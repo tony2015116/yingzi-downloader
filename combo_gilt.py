@@ -1,0 +1,261 @@
+# -*- coding: utf-8 -*-
+"""
+组合任务「后备转母猪」—— 转移 + 生长性能 + 育种值，按国标编码合并成一张表
+================================================================
+一个任务 = 一个月：
+  ① 猪只转移：每个母猪场「只看转入」（查询场 = 该场，转入场 = 查询场）下载这个月的转移单
+     （以前完整下载过的整月直接用已有的文件夹，不重复下载）
+  ② 读各场转移单的「汇总_转移记录与档案明细.xlsx › 档案明细」，只留转出场属于来源场（默认后备场）的个体
+  ③ 用这些个体的国标编码查「遗传性状查询」（默认生长性状，不限场、不限日期）和「育种值查询」
+  ④ 以转移明细为主表，按国标编码左连接生长性能（列名加「生长_」）和育种值（加「育种值_」）；
+     同一个体有多条生长记录时取结测日期最新的一条，育种值取最新下载的一条
+  ⑤ 导出 后备转母猪\\后备转母猪_生长_育种值_2026-10.rds（或 .csv，跟「数据处理」页猪只转移的导出格式）
+
+合并本身（②④）不需要浏览器，放在 build_table / read_transfer_detail 里，可以单独测试。
+"""
+
+import glob
+import os
+from collections import ChainMap
+
+import yz_core as core
+from yz_core import log, sanitize
+import task_transfer as tr
+import task_genetic as gn
+import task_ebv as ev
+
+TITLE = "后备转母猪"
+CONFIG = ChainMap({"DOWNLOAD_DIR": os.path.join(os.path.expanduser("~"), TITLE)}, core.CONFIG)
+DEFAULT_SRC_TYPE = "后备场"
+GROWTH_PREFIX, EBV_PREFIX = "生长_", "育种值_"
+DATE_HINTS = ("结测日期", "测定日期", "结测时间", "测定时间")
+
+
+# =====================================================================
+# 任务
+# =====================================================================
+def make_task(start, end, sow_farms, src_farms, src_type=DEFAULT_SRC_TYPE, trait=gn.DEFAULT_TRAIT,
+              growth=True, ebv=True, fmt="rds"):
+    """start / end：这个月的第一天、最后一天（YYYY-MM-DD）。"""
+    return {"start": start, "end": end, "month": start[:7], "sow_farms": list(sow_farms),
+            "src_farms": list(src_farms), "src_type": src_type, "trait": trait,
+            "growth": bool(growth), "ebv": bool(ebv), "fmt": fmt if fmt in ("rds", "csv") else "rds"}
+
+
+def parts_label(task):
+    return "_".join(x for x, on in (("生长", task.get("growth")), ("育种值", task.get("ebv"))) if on) or "转移"
+
+
+def task_name(task):
+    return f"{task['month']} · {parts_label(task).replace('_', ' + ')}（{len(task['sow_farms'])} 个母猪场）"
+
+
+EXTS = {"rds": ".rds", "csv": ".csv"}      # 同 fpf.pipeline.EXPORT_FORMATS（这里不导入 pandas，界面启动快）
+
+
+def out_path(task, base=None):
+    stem = sanitize(f"{TITLE}_{parts_label(task)}_{task['month']}")
+    return os.path.join(base or CONFIG["DOWNLOAD_DIR"], stem + EXTS[task.get("fmt", "rds")])
+
+
+# =====================================================================
+# 读文件 / 合并（不需要浏览器）
+# =====================================================================
+def _sheet_names(path):
+    from python_calamine import CalamineWorkbook
+    wb = CalamineWorkbook.from_path(path)
+    try:
+        return list(wb.sheet_names)
+    finally:
+        try:
+            wb.close()
+        except Exception:
+            pass
+
+
+def read_sheet(path, sheet=None, header_rows=None):
+    """读一个工作表成 DataFrame；表头行数自动识别（遗传性状、育种值可能是两行表头）。"""
+    from fpf.importer import _read_sheet
+    from fpf.merge_only import ID_HINTS
+    sheet = sheet or _sheet_names(path)[0]
+    skip = 0 if header_rows else None
+    return _read_sheet(path, sheet, skip, header_rows, "_", "auto", required=ID_HINTS)
+
+
+def summary_file(folder):
+    p = os.path.join(folder, tr.SUMMARY_NAME)
+    if os.path.isfile(p):
+        return p
+    alt = sorted(glob.glob(os.path.join(folder, "汇总_*.xlsx")), key=os.path.getmtime)
+    return alt[-1] if alt else None
+
+
+def read_transfer_detail(folder):
+    """一个转移任务文件夹 → 档案明细（每头猪一行，前面带所属转移单的信息）；没有汇总表返回 None。"""
+    p = summary_file(folder)
+    if not p:
+        log(f"  提示：{os.path.basename(folder)} 里没有汇总表，跳过")
+        return None
+    if "档案明细" not in _sheet_names(p):
+        return None
+    df = read_sheet(p, "档案明细", header_rows=1)
+    return df if len(df) else None
+
+
+def _col(df, *names):
+    for n in names:
+        if n in df.columns:
+            return n
+    return None
+
+
+def _key(s):
+    return s.astype("string").str.strip().str.upper()
+
+
+def select_source(detail, src_farms):
+    """只留转出场属于来源场（如后备场）的个体。"""
+    c = _col(detail, "所属转出场", "转出场")
+    if c is None:
+        raise RuntimeError("转移明细里没有「转出场」列，无法判断是不是从后备场转来的")
+    src = {str(x).strip() for x in src_farms}
+    return detail[detail[c].astype("string").str.strip().isin(src)].reset_index(drop=True)
+
+
+def _latest(df, idc):
+    """同一个体只留一条：有结测 / 测定日期列时取最新日期，否则取最后一条（最新下载）。"""
+    import pandas as pd
+    df = df.copy()
+    df["__k"] = _key(df[idc])
+    df = df[df["__k"].notna() & (df["__k"] != "")]
+    dc = next((c for c in df.columns for h in DATE_HINTS if isinstance(c, str) and h in c), None)
+    if dc is not None:
+        df["__d"] = pd.to_datetime(df[dc], errors="coerce")
+        df = df.sort_values("__d", kind="stable", na_position="first").drop(columns="__d")
+    return df.drop_duplicates("__k", keep="last")
+
+
+def build_table(detail, growth=None, ebv=None):
+    """转移明细（主表）按国标编码左连接生长性能、育种值。返回 (表, {"生长": 匹配头数, "育种值": 匹配头数})。"""
+    from fpf.merge_only import id_column
+    idc = id_column(detail.columns)
+    if idc is None:
+        raise RuntimeError("转移明细里没有国标编码列")
+    out = detail.copy()
+    out["__k"] = _key(out[idc])
+    stats = {}
+    for label, df, prefix in (("生长", growth, GROWTH_PREFIX), ("育种值", ebv, EBV_PREFIX)):
+        if df is None:
+            continue
+        gid = id_column(df.columns)
+        if gid is None or not len(df):
+            log(f"  提示：{label}结果里没有国标编码列或没有数据，不合并")
+            stats[label] = 0
+            continue
+        one = _latest(df, gid).drop(columns=[gid])
+        one = one.rename(columns={c: prefix + str(c) for c in one.columns if c != "__k"})
+        stats[label] = int(out["__k"].isin(set(one["__k"])).sum())
+        out = out.merge(one, on="__k", how="left")
+    return out.drop(columns="__k"), stats
+
+
+def codes_of(detail):
+    """主表里的国标编码（去重、保持原样；不像编码的内容去掉）。"""
+    from fpf.merge_only import id_column
+    idc = id_column(detail.columns)
+    if idc is None:
+        raise RuntimeError("转移明细里没有国标编码列")
+    vals = [str(v).strip() for v in detail[idc].dropna()]
+    codes, bad = gn.parse_codes("\n".join(vals))
+    if bad:
+        log(f"  提示：{len(bad)} 个国标编码格式不对，不查询（如 {bad[0]}）")
+    return codes
+
+
+# =====================================================================
+# 下载（在同一个浏览器里依次进入 猪只转移 → 遗传性状查询 → 育种值查询）
+# =====================================================================
+def _enter(driver, adapter):
+    if adapter.begin:
+        adapter.begin()
+    adapter.enter(driver)
+
+
+def download_task(driver, task):
+    import pandas as pd
+    from fpf.pipeline import export_data
+    name = task_name(task)
+    log(f"---- 开始组合任务：{TITLE} {name} ----")
+    tr.CONFIG["MANUAL_PARAMS"] = False
+
+    # ① 转移单：各母猪场只看转入
+    details, on_tr = [], True              # 任务开始时已在猪只转移页面（见 _goto）
+    for farm in task["sow_farms"]:
+        core.check_stop()
+        g = tr.make_group(farm, task["start"], task["end"], "", tr.QUERY_FARM)
+        info = tr.skip_info(g)
+        if info:
+            folder = info[0]
+            log(f"① {farm}：这个月以前已完整下载，直接使用")
+        else:
+            if not on_tr:
+                _enter(driver, tr.ADAPTER)
+                on_tr = True
+            log(f"① {farm}：下载 {task['month']} 的转入单")
+            res = tr.download_one_group(driver, g)
+            folder = res.get("path") if res else None
+            if not folder:
+                log(f"① {farm}：这个月没有转入单")
+                continue
+        df = read_transfer_detail(folder)
+        if df is not None:
+            details.append(df)
+
+    if not details:
+        log("没有转入明细，本月无数据")
+        return None
+    detail = pd.concat(details, ignore_index=True, sort=False)
+    # ② 只留从来源场（后备场）转来的个体
+    detail = select_source(detail, task["src_farms"])
+    if not len(detail):
+        log(f"② 本月没有从{task.get('src_type') or '来源场'}转入的个体")
+        return None
+    codes = codes_of(detail)
+    log(f"② 从{task.get('src_type') or '来源场'}转入 {len(detail)} 头（国标编码 {len(codes)} 个）")
+
+    # ③ 生长性能、育种值
+    growth = ebv_df = None
+    if task.get("growth") and codes:
+        core.check_stop()
+        _enter(driver, gn.ADAPTER)
+        on_tr = False
+        r = gn.download_task(driver, gn.make_task("", "", "", codes, task.get("trait") or gn.DEFAULT_TRAIT))
+        growth = read_sheet(r["path"]) if r and r.get("path") else pd.DataFrame()
+        log(f"③ 生长性能：{len(growth)} 条")
+    if task.get("ebv") and codes:
+        core.check_stop()
+        _enter(driver, ev.ADAPTER)
+        on_tr = False
+        r = ev.download_task(driver, ev.make_task(codes))
+        ebv_df = read_sheet(r["path"]) if r and r.get("path") else pd.DataFrame()
+        log(f"③ 育种值：{len(ebv_df)} 条")
+
+    # ④ 合并、⑤ 导出
+    table, stats = build_table(detail, growth, ebv_df)
+    out = export_data(table, out_path(task), task.get("fmt", "rds"))
+    note = "、".join(f"{k} {v} 头" for k, v in stats.items())
+    log(f"④ 已导出：{out}（{len(table)} 头" + (f"；查到 {note}" if note else "") + "）")
+    return {"path": out, "total": len(table), "rows": len(table), "stats": stats}
+
+
+def _goto(driver):
+    tr.ADAPTER.goto(driver)
+
+
+def _reload(driver):
+    tr.ADAPTER.enter(driver)
+
+
+ADAPTER = core.Adapter(goto=_goto, run=download_task, reload=_reload, name=task_name,
+                       download_dir=lambda: tr.CONFIG["DOWNLOAD_DIR"], title=TITLE,
+                       open_session=lambda u, p: tr.ADAPTER.open_session(u, p), begin=tr.ADAPTER.begin)

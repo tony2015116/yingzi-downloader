@@ -187,6 +187,9 @@ def _template_desc(t):
                 + ("（不限日期）" if not t.get("dated", True) else "（按月拆分）" if t.get("split") else ""))
     if t["kind"] == "ebv":
         return f"育种值查询 · 国标{len(t.get('codes') or [])}个（不按日期）"
+    if t["kind"] == "gilt":
+        parts = " + ".join(x for x, on in (("生长", t.get("growth", True)), ("育种值", t.get("ebv", True))) if on)
+        return f"后备转母猪 · {len(t.get('sow') or [])} 个母猪场 · 来源 {t.get('src_type') or '后备场'} · {parts}（按月）"
     if t["kind"] == "pedigree":
         fs = t.get("farms") or []
         return (f"系谱查询 · 国标{len(t.get('codes') or [])}个 · {len(fs)} 个场 · "
@@ -220,6 +223,11 @@ def _expand_one(t, a, b, out):
                                      **{k: t[k] for k in ("out", "inn") if t.get(k)}}))
     elif t["kind"] == "sow":
         out.append(("sow", {"farm": t["farm"], "stage": t["stage"]}))
+    elif t["kind"] == "gilt":                    # 组合任务「后备转母猪」：每月一个
+        for x, y in split_months(a, b):
+            out.append(("gilt", {"start": x.isoformat(), "end": y.isoformat(), "sow": tuple(t.get("sow") or ()),
+                                 "src_type": t.get("src_type") or "后备场", "trait": t.get("trait") or "生长性状",
+                                 "growth": bool(t.get("growth", True)), "ebv": bool(t.get("ebv", True))}))
     elif t["kind"] == "ebv":
         out.append(("ebv", {"codes": tuple(t.get("codes") or ())}))
     elif t["kind"] == "pedigree":
